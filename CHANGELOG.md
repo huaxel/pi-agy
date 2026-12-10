@@ -5,6 +5,11 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
+## Unreleased
+
+- Pi sessions in the same process can use Antigravity models independently, including a child session whose parent is waiting on a Pi tool.
+- Ending one Pi session no longer cancels background `agy_execute` runs started by another session in the same process: `agy_tasks` lists only the calling session's tasks and refuses handles started elsewhere.
+
 ## 0.10.4
 
 - A worker that exits mid-character no longer corrupts the first response from its replacement.
