@@ -373,36 +373,52 @@ describe("background task runner", () => {
     assert.equal(runner.collect(handle).state, "cancelled");
   });
 
-  it("shutdown aborts running tasks", async () => {
+  it("shutdown aborts and prunes running tasks", async () => {
     const runner = new BackgroundTaskRunner();
     const dir = await tempDir("pi-agy-bg-");
     const gate = deferred<{ text: string }>();
+    let aborted = false;
     const handle = runner.start({
       dir,
       summary: "work",
       timeoutMs: 60_000,
       run: ({ signal }) => {
-        signal.addEventListener("abort", () => gate.reject(new Error("aborted")), { once: true });
+        signal.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            gate.reject(new Error("aborted"));
+          },
+          { once: true },
+        );
         return gate.promise;
       },
     });
     await runner.shutdown();
-    const collected = runner.collect(handle);
-    assert.equal(collected.state, "cancelled");
+    assert.equal(aborted, true);
+    assert.equal(runner.get(handle), undefined);
   });
 
-  it("shutdown(sessionId) cancels only that session's running tasks", async () => {
+  it("shutdown(sessionId) cancels and prunes only that session's tasks", async () => {
     const runner = new BackgroundTaskRunner();
     const dir = await tempDir("pi-agy-bg-");
     const gateA = deferred<{ text: string }>();
     const gateB = deferred<{ text: string }>();
+    let abortedA = false;
     const handleA = runner.start({
       dir,
       summary: "session a",
       sessionId: "session-a",
       timeoutMs: 60_000,
       run: ({ signal }) => {
-        signal.addEventListener("abort", () => gateA.reject(new Error("aborted")), { once: true });
+        signal.addEventListener(
+          "abort",
+          () => {
+            abortedA = true;
+            gateA.reject(new Error("aborted"));
+          },
+          { once: true },
+        );
         return gateA.promise;
       },
     });
@@ -417,7 +433,8 @@ describe("background task runner", () => {
       },
     });
     await runner.shutdown("session-a");
-    assert.equal(runner.get(handleA)?.state, "cancelled");
+    assert.equal(abortedA, true);
+    assert.equal(runner.get(handleA), undefined, "ended session's task should be pruned");
     assert.equal(runner.get(handleB)?.state, "running", "another session's run must survive a scoped shutdown");
     gateB.resolve({ text: "b finished" });
     await settle();
@@ -446,25 +463,34 @@ describe("background task runner", () => {
     });
     await settle();
     await runner.shutdown("session-a");
-    assert.equal(runner.get(owned)?.state, "done");
+    assert.equal(runner.get(owned), undefined, "ended session's finished uncollected task should be pruned");
     assert.equal(runner.get(unowned)?.state, "running", "an unowned task must survive a scoped shutdown");
     gate.resolve({ text: "finished" });
     await settle();
     runner.collect(unowned);
   });
 
-  it("shutdown() without an id still cancels every run", async () => {
+  it("shutdown() without an id still cancels and prunes every run", async () => {
     const runner = new BackgroundTaskRunner();
     const dir = await tempDir("pi-agy-bg-");
     const gateA = deferred<{ text: string }>();
     const gateB = deferred<{ text: string }>();
+    let abortedA = false;
+    let abortedB = false;
     const handleA = runner.start({
       dir,
       summary: "session a",
       sessionId: "session-a",
       timeoutMs: 60_000,
       run: ({ signal }) => {
-        signal.addEventListener("abort", () => gateA.reject(new Error("aborted")), { once: true });
+        signal.addEventListener(
+          "abort",
+          () => {
+            abortedA = true;
+            gateA.reject(new Error("aborted"));
+          },
+          { once: true },
+        );
         return gateA.promise;
       },
     });
@@ -474,7 +500,14 @@ describe("background task runner", () => {
       sessionId: "session-b",
       timeoutMs: 60_000,
       run: ({ signal }) => {
-        signal.addEventListener("abort", () => gateB.reject(new Error("aborted")), { once: true });
+        signal.addEventListener(
+          "abort",
+          () => {
+            abortedB = true;
+            gateB.reject(new Error("aborted"));
+          },
+          { once: true },
+        );
         return gateB.promise;
       },
     });
@@ -483,8 +516,10 @@ describe("background task runner", () => {
     assert.equal(runner.get(handleA)?.sessionId, "session-a");
     assert.equal(runner.get(handleB)?.sessionId, "session-b");
     await runner.shutdown();
-    assert.equal(runner.get(handleA)?.state, "cancelled");
-    assert.equal(runner.get(handleB)?.state, "cancelled");
+    assert.equal(abortedA, true);
+    assert.equal(abortedB, true);
+    assert.equal(runner.get(handleA), undefined);
+    assert.equal(runner.get(handleB), undefined);
   });
 
   it("shutdown never hangs on abort-ignoring runners", async () => {
@@ -816,5 +851,100 @@ describe("background tools", () => {
         await getBackgroundRunner().shutdown();
       }
     });
+  });
+
+  it("keeps the parent background footer active when a child session shuts down and scopes it to the UI session", async () => {
+    const { default: piAgyExtension } = await import("../extensions/index.js");
+    const makeSession = () => {
+      const handlers = new Map<string, Array<(...args: any[]) => unknown>>();
+      const api = {
+        registerTool: () => undefined,
+        registerCommand: () => undefined,
+        registerProvider: () => undefined,
+        on: (event: string, fn: (...args: any[]) => unknown) => {
+          const list = handlers.get(event) ?? [];
+          list.push(fn);
+          handlers.set(event, list);
+        },
+      };
+      piAgyExtension(api as any);
+      return {
+        emit: async (event: string, ctx: unknown) => {
+          for (const fn of handlers.get(event) ?? []) await fn({}, ctx);
+        },
+      };
+    };
+
+    const statusEvents: Array<string | undefined> = [];
+    const parentUi = {
+      setStatus: (key: string, text: string | undefined) => {
+        if (key === "agy-bg") statusEvents.push(text);
+      },
+      notify: () => undefined,
+    };
+    const parentCtx = {
+      hasUI: true,
+      ui: parentUi,
+      sessionManager: { getSessionId: () => "parent-session" },
+      modelRegistry: { refresh: async () => ({ errors: new Map() }) },
+    };
+    const childCtx = {
+      hasUI: false,
+      ui: { notify: () => undefined },
+      sessionManager: { getSessionId: () => "child-session" },
+      modelRegistry: { refresh: async () => ({ errors: new Map() }) },
+    };
+
+    const parent = makeSession();
+    const child = makeSession();
+    const runner = getBackgroundRunner();
+    const dir = await tempDir("pi-agy-bg-footer-");
+    const parentGate = deferred<{ text: string }>();
+    const childGate = deferred<{ text: string }>();
+
+    try {
+      await parent.emit("session_start", parentCtx);
+      await child.emit("session_start", childCtx);
+      statusEvents.length = 0;
+
+      // Child task must not show up in the parent's UI footer.
+      runner.start({
+        dir,
+        sessionId: "child-session",
+        summary: "child work",
+        timeoutMs: 60_000,
+        run: ({ signal }) => {
+          signal.addEventListener("abort", () => childGate.reject(new Error("aborted")), { once: true });
+          return childGate.promise;
+        },
+      });
+      assert.equal(statusEvents[statusEvents.length - 1], undefined);
+
+      // Parent task appears in the parent footer.
+      runner.start({
+        dir,
+        sessionId: "parent-session",
+        summary: "parent work",
+        timeoutMs: 60_000,
+        run: ({ signal }) => {
+          signal.addEventListener("abort", () => parentGate.reject(new Error("aborted")), { once: true });
+          return parentGate.promise;
+        },
+      });
+      assert.match(statusEvents[statusEvents.length - 1] ?? "", /parent work/);
+
+      // Child shutdown must not clear or detach the parent's footer.
+      await child.emit("session_shutdown", childCtx);
+      parentGate.resolve({ text: "done" });
+      await settle();
+      assert.equal(
+        statusEvents[statusEvents.length - 1],
+        undefined,
+        "parent footer should still receive settlement updates after child shutdown",
+      );
+    } finally {
+      await parent.emit("session_shutdown", parentCtx);
+      await runner.shutdown();
+    }
   });
 });

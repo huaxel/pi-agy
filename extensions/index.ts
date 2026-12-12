@@ -46,6 +46,7 @@ type StatusUi = { setStatus?: (key: string, text: string | undefined) => void };
  * their own keys, so this one only ever reports delegated work.
  */
 let backgroundUi: StatusUi | undefined;
+let backgroundSessionId: string | undefined;
 /**
  * The runner is a module singleton shared across extension instances; a
  * reload must detach the previous listener or every reload leaves another one
@@ -87,7 +88,8 @@ function setBackgroundStatus(text: string | undefined): void {
 function refreshBackgroundStatus(): void {
   let running: ReturnType<ReturnType<typeof getBackgroundRunner>["list"]> = [];
   try {
-    running = getBackgroundRunner().list().filter((task) => task.state === "running");
+    const scope = backgroundSessionId === undefined ? undefined : { sessionId: backgroundSessionId };
+    running = getBackgroundRunner().list(undefined, scope).filter((task) => task.state === "running");
   } catch {
     setBackgroundStatus(undefined);
     return;
@@ -134,9 +136,12 @@ function registerAgyProvider(pi: ExtensionAPI): void {
   };
   pi.on?.("session_shutdown", () => {
     setLiveStatus(undefined);
+    if (activeUi && backgroundUi === activeUi) {
+      backgroundUi = undefined;
+      backgroundSessionId = undefined;
+      detachBackgroundFooter();
+    }
     activeUi = undefined;
-    backgroundUi = undefined;
-    detachBackgroundFooter();
     shutdown.abort();
   });
   const streamSimple = createAgyStreamSimple(
@@ -262,6 +267,7 @@ function registerAgyProvider(pi: ExtensionAPI): void {
     if (ctx.hasUI && typeof ctx.ui?.setStatus === "function") {
       activeUi = ctx.ui;
       backgroundUi = ctx.ui;
+      backgroundSessionId = ctx.sessionManager?.getSessionId();
       attachBackgroundFooter();
       refreshBackgroundStatus();
     }

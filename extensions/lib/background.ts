@@ -51,6 +51,11 @@ export interface BackgroundStartOptions {
   run: (callbacks: BackgroundRunCallbacks) => Promise<BackgroundRunOutcome>;
 }
 
+export interface BackgroundScope {
+  /** Exact owning Pi session id; `undefined` matches only unscoped (programmatic) tasks. */
+  sessionId: string | undefined;
+}
+
 export interface BackgroundTaskSnapshot {
   handle: string;
   dir: string;
@@ -281,16 +286,25 @@ export class BackgroundTaskRunner {
     };
   }
 
-  get(handle: string): BackgroundTaskSnapshot | undefined {
+  private requireOwned(record: TaskRecord, scope?: BackgroundScope): void {
+    if (scope && record.sessionId !== scope.sessionId) {
+      throw new Error(`background task '${record.handle}' was started by another session`);
+    }
+  }
+
+  get(handle: string, scope?: BackgroundScope): BackgroundTaskSnapshot | undefined {
     const record = this.tasks.get(handle);
-    return record ? snapshotOf(record) : undefined;
+    if (!record) return undefined;
+    this.requireOwned(record, scope);
+    return snapshotOf(record);
   }
 
   /** Snapshots for a directory (exact resolved match), newest last. */
-  list(dir?: string): BackgroundTaskSnapshot[] {
+  list(dir?: string, scope?: BackgroundScope): BackgroundTaskSnapshot[] {
     const out: BackgroundTaskSnapshot[] = [];
     for (const record of this.tasks.values()) {
       if (dir !== undefined && record.dir !== dir) continue;
+      if (scope && record.sessionId !== scope.sessionId) continue;
       out.push(snapshotOf(record));
     }
     return out.sort((a, b) => a.startedAt - b.startedAt);
@@ -300,9 +314,10 @@ export class BackgroundTaskRunner {
    * Return the terminal outcome and free the record. Throws for unknown
    * handles and for tasks that are still running (poll status instead).
    */
-  collect(handle: string): BackgroundTaskSnapshot {
+  collect(handle: string, scope?: BackgroundScope): BackgroundTaskSnapshot {
     const record = this.tasks.get(handle);
     if (!record) throw new Error(`unknown background task '${handle}'`);
+    this.requireOwned(record, scope);
     if (record.state === "running") {
       throw new Error(`background task '${handle}' is still running; poll status instead`);
     }
@@ -311,9 +326,11 @@ export class BackgroundTaskRunner {
   }
 
   /** Cancel a running task; false when unknown or already terminal. */
-  cancel(handle: string): boolean {
+  cancel(handle: string, scope?: BackgroundScope): boolean {
     const record = this.tasks.get(handle);
-    if (!record || record.state !== "running" || record.cancelled) return false;
+    if (!record) return false;
+    this.requireOwned(record, scope);
+    if (record.state !== "running" || record.cancelled) return false;
     record.cancelled = true;
     if (record.timer) {
       clearTimeout(record.timer);
@@ -324,20 +341,24 @@ export class BackgroundTaskRunner {
   }
 
   /**
-   * Abort running tasks (session shutdown) and wait for settlement — bounded,
-   * so an abort-ignoring runner can delay but never hang teardown.
+   * Abort running tasks (session shutdown), wait for settlement (bounded),
+   * and drop the ending session's records so finished/cancelled tasks cannot
+   * leak once their owning session is gone.
    *
    * Every Pi session in the process shares this runner, so a scoped shutdown
-   * passes the ending session's id and cancels only its own tasks; a child
+   * passes the ending session's id and touches only its own tasks; a child
    * session's teardown must not reach a parent's detached runs. Tasks without
    * an owning session survive a scoped shutdown (their owner is unknown, and
-   * a no-id shutdown still catches them). Without an id, every running task
-   * is cancelled as before.
+   * a no-id shutdown still catches them). Without an id, every task is
+   * cancelled and pruned.
    */
   async shutdown(sessionId?: string): Promise<void> {
+    const matching: TaskRecord[] = [];
     const pending: Array<Promise<void>> = [];
     for (const record of this.tasks.values()) {
-      if (record.state === "running" && (sessionId === undefined || record.sessionId === sessionId)) {
+      if (sessionId !== undefined && record.sessionId !== sessionId) continue;
+      matching.push(record);
+      if (record.state === "running") {
         record.cancelled = true;
         // Timers are moot past teardown: clear them so abandoned tasks
         // cannot pin the process open after shutdown returns.
@@ -349,19 +370,33 @@ export class BackgroundTaskRunner {
         pending.push(record.settled);
       }
     }
-    if (pending.length === 0) return;
-    // Ref'd like the task timers: the bound must hold the loop, or teardown
-    // races an empty loop the same way. Cleared below either way.
-    let waiter: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        Promise.allSettled(pending).then(() => undefined),
-        new Promise<void>((resolve) => {
-          waiter = setTimeout(resolve, this.shutdownTimeoutMs);
-        }),
-      ]);
-    } finally {
-      if (waiter !== undefined) clearTimeout(waiter);
+    if (pending.length > 0) {
+      // Ref'd like the task timers: the bound must hold the loop, or teardown
+      // races an empty loop the same way. Cleared below either way.
+      let waiter: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pending).then(() => undefined),
+          new Promise<void>((resolve) => {
+            waiter = setTimeout(resolve, this.shutdownTimeoutMs);
+          }),
+        ]);
+      } finally {
+        if (waiter !== undefined) clearTimeout(waiter);
+      }
+    }
+    let pruned = false;
+    for (const record of matching) {
+      if (this.tasks.delete(record.handle)) pruned = true;
+    }
+    if (pruned) {
+      for (const listener of this.listeners) {
+        try {
+          listener();
+        } catch {
+          // A misbehaving UI observer must never disrupt teardown.
+        }
+      }
     }
   }
 }

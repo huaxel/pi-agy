@@ -478,14 +478,8 @@ export function registerAgyTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const runner = getBackgroundRunner();
       const action = params.action ?? "list";
-      const sessionId = ctx.sessionManager?.getSessionId();
-      // Tasks are private to the Pi session that started them: list shows
-      // only your own, and a handle from another session is refused.
-      const refuseForeign = (task: { handle: string; sessionId?: string }): void => {
-        if (task.sessionId !== sessionId) {
-          throw new Error(`background task '${task.handle}' was started by another session`);
-        }
-      };
+      // Tasks are private to the Pi session that started them.
+      const scope = { sessionId: ctx.sessionManager?.getSessionId() };
       // List/status carry summaries only: full response text and execution
       // details stay behind collect, so polling never bloats the transcript.
       const summarize = (task: {
@@ -510,7 +504,7 @@ export function registerAgyTools(pi: ExtensionAPI): void {
       });
       if (action === "list") {
         const cwd = await resolveToolDir(ctx.cwd, params.dir);
-        const tasks = runner.list(cwd).filter((task) => task.sessionId === sessionId);
+        const tasks = runner.list(cwd, scope);
         if (tasks.length === 0) {
           return {
             content: [{ type: "text", text: `No background agy tasks for ${cwd}.` }],
@@ -536,9 +530,8 @@ export function registerAgyTools(pi: ExtensionAPI): void {
       }
       if (!params.handle) throw new Error(`agy_tasks ${action} requires a handle`);
       if (action === "status") {
-        const task = runner.get(params.handle);
+        const task = runner.get(params.handle, scope);
         if (!task) throw new Error(`unknown background task '${params.handle}'`);
-        refuseForeign(task);
         const now = Date.now();
         const elapsed = formatShortDuration(now - task.startedAt);
         // Elapsed says how long it has run; quiet says whether it is still
@@ -566,9 +559,7 @@ export function registerAgyTools(pi: ExtensionAPI): void {
         };
       }
       if (action === "collect") {
-        const existing = runner.get(params.handle);
-        if (existing) refuseForeign(existing);
-        const task = runner.collect(params.handle);
+        const task = runner.collect(params.handle, scope);
         const body = task.text !== undefined || task.state === "done"
           ? truncate(task.text ?? "(empty response)")
           : `${task.state}${task.error ? `: ${task.error}` : ""}`;
@@ -578,11 +569,9 @@ export function registerAgyTools(pi: ExtensionAPI): void {
           details: { task },
         };
       }
-      const existing = runner.get(params.handle);
-      if (existing) refuseForeign(existing);
-      const cancelled = runner.cancel(params.handle);
+      const cancelled = runner.cancel(params.handle, scope);
       if (!cancelled) {
-        const task = runner.get(params.handle);
+        const task = runner.get(params.handle, scope);
         if (!task) throw new Error(`unknown background task '${params.handle}'`);
         return {
           content: [{ type: "text", text: `${task.handle} is already ${task.state}; nothing to cancel.` }],
