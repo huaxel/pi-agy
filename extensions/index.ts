@@ -88,8 +88,7 @@ function setBackgroundStatus(text: string | undefined): void {
 function refreshBackgroundStatus(): void {
   let running: ReturnType<ReturnType<typeof getBackgroundRunner>["list"]> = [];
   try {
-    const scope = backgroundSessionId === undefined ? undefined : { sessionId: backgroundSessionId };
-    running = getBackgroundRunner().list(undefined, scope).filter((task) => task.state === "running");
+    running = getBackgroundRunner().list(undefined, { sessionId: backgroundSessionId }).filter((task) => task.state === "running");
   } catch {
     setBackgroundStatus(undefined);
     return;
@@ -298,12 +297,12 @@ export default function piAgyExtension(pi: ExtensionAPI) {
   try {
     pi.on?.("session_shutdown", async (_event, ctx) => {
       try {
-        await closeProviderSession(ctx?.sessionManager.getSessionId());
+        await closeProviderSession(ctx?.sessionManager?.getSessionId());
       } catch {
         // Shutdown disposal is best effort; turns still work without it.
       }
       try {
-        await getBackgroundRunner().shutdown(ctx?.sessionManager.getSessionId());
+        await getBackgroundRunner().shutdown(ctx?.sessionManager?.getSessionId());
       } catch {
         // Best effort; the OS reaps anything left.
       }

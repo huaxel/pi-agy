@@ -123,10 +123,21 @@ function providerResumeSlot(sessionId?: string): string {
 
 function capProviderSessions(
   sessions: Record<string, ProviderResumeRecord>,
+  pinnedSlot?: string,
 ): Record<string, ProviderResumeRecord> {
-  const entries = Object.entries(sessions);
-  if (entries.length <= PROVIDER_SESSION_LIMIT) return sessions;
-  entries.sort(([, a], [, b]) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  const entries = Object.entries(sessions).filter(
+    ([, value]) => value !== null && typeof value === "object" && !Array.isArray(value),
+  );
+  if (entries.length <= PROVIDER_SESSION_LIMIT) return Object.fromEntries(entries);
+  entries.sort(([slotA, a], [slotB, b]) => {
+    if (pinnedSlot !== undefined) {
+      if (slotA === pinnedSlot) return -1;
+      if (slotB === pinnedSlot) return 1;
+    }
+    const updatedA = typeof a.updated_at === "string" ? a.updated_at : "";
+    const updatedB = typeof b.updated_at === "string" ? b.updated_at : "";
+    return updatedB.localeCompare(updatedA);
+  });
   return Object.fromEntries(entries.slice(0, PROVIDER_SESSION_LIMIT));
 }
 
@@ -275,8 +286,9 @@ export function createSessionStore(
     const record = await getSession(dir);
     if (!record) return undefined;
     const scoped = record.provider_sessions;
-    if (scoped && typeof scoped === "object") {
-      return scoped[providerResumeSlot(sessionId)];
+    if (scoped && typeof scoped === "object" && !Array.isArray(scoped)) {
+      const entry = scoped[providerResumeSlot(sessionId)];
+      return entry && typeof entry === "object" && !Array.isArray(entry) ? entry : undefined;
     }
     // Pre-upgrade legacy record: safe to return because callers verify the TranscriptAnchor.
     return record.last_transcript_anchor ? record : undefined;
@@ -422,11 +434,13 @@ export function createSessionStore(
         };
         const { history, provider_sessions: existingSessions, ...previous } = record;
         const nextSessions: Record<string, ProviderResumeRecord> = {
-          ...(existingSessions && typeof existingSessions === "object" ? existingSessions : {}),
+          ...(existingSessions && typeof existingSessions === "object" && !Array.isArray(existingSessions)
+            ? existingSessions
+            : {}),
         };
         // Preserve a pre-upgrade unscoped anchor if the first post-upgrade write is scoped.
         if (
-          !existingSessions &&
+          (!existingSessions || typeof existingSessions !== "object" || Array.isArray(existingSessions)) &&
           sessionId !== undefined &&
           previous.last_transcript_anchor &&
           !nextSessions[providerResumeSlot(undefined)]
@@ -439,7 +453,7 @@ export function createSessionStore(
         } else if (sessionId === undefined) {
           delete nextSessions[slot];
         }
-        const cappedSessions = capProviderSessions(nextSessions);
+        const cappedSessions = capProviderSessions(nextSessions, anchor ? slot : undefined);
         store[key] = {
           ...(sessionId === undefined ? resume : latest),
           ...(Object.keys(cappedSessions).length > 0 ? { provider_sessions: cappedSessions } : {}),

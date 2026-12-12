@@ -73,7 +73,7 @@ Optional: `$PI_CODING_AGENT_DIR/agy-config.json` (default `~/.pi/agent/agy-confi
 
 ## Development
 
-Zero runtime dependencies (Pi supplies peer packages).
+Uses `@juanbenjumea/pi-agent-runtime` (Pi supplies peer packages).
 
 ```bash
 npm run gate           # typecheck + full test suite + tarball check + bridge contracts

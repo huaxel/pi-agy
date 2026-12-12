@@ -845,7 +845,7 @@ export async function closeProviderSession(sessionId?: string): Promise<void> {
   for (const [key, workspace] of providerWorkspaces) {
     if (workspace.sessionId === sessionId) closing.push(closeProviderWorkspace(key, workspace));
   }
-  await Promise.all(closing);
+  await Promise.all([...closing, bridgeReset]);
 }
 
 /** Kill all driver processes and drop them; the next turn respawns lazily. */
