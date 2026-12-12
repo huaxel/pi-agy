@@ -97,6 +97,8 @@ export function normalizeTranscriptAnchor(value: unknown): TranscriptAnchor | un
   return anchor;
 }
 
+export type ProviderResumeRecord = Omit<AgySessionRecord, "history" | "provider_sessions">;
+
 export interface AgySessionRecord {
   last_conversation_id?: string;
   last_transcript_anchor?: TranscriptAnchor;
@@ -104,15 +106,29 @@ export interface AgySessionRecord {
   last_raw_model_id?: AgyModelId;
   last_agent?: string;
   updated_at?: string;
-  /** Retain the no-ID provider resume when a scoped turn becomes the directory's latest run. */
-  unscoped_provider_resume?: Omit<AgySessionRecord, "history" | "unscoped_provider_resume">;
+  /** Per-Pi-session provider resume records, capped to the most recent entries. */
+  provider_sessions?: Record<string, ProviderResumeRecord>;
   /** Recent conversations for the directory, most recent first. */
   history?: AgyConversationEntry[];
 }
 
 const HISTORY_LIMIT = 10;
+const PROVIDER_SESSION_LIMIT = 20;
 const LOCK_RETRY_MS = 25;
 const LOCK_STALE_MS = 30_000;
+
+function providerResumeSlot(sessionId?: string): string {
+  return sessionId === undefined ? "unscoped" : `session:${sessionId}`;
+}
+
+function capProviderSessions(
+  sessions: Record<string, ProviderResumeRecord>,
+): Record<string, ProviderResumeRecord> {
+  const entries = Object.entries(sessions);
+  if (entries.length <= PROVIDER_SESSION_LIMIT) return sessions;
+  entries.sort(([, a], [, b]) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  return Object.fromEntries(entries.slice(0, PROVIDER_SESSION_LIMIT));
+}
 
 function waitForStoreLockRetry(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
@@ -169,7 +185,8 @@ export function snapshotFromAnchor(
 }
 
 export interface AgySessionStore {
-  getSession(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined>;
+  getSession(dir: string): Promise<AgySessionRecord | undefined>;
+  getProviderResume(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined>;
   getHistory(dir: string): Promise<AgyConversationEntry[]>;
   saveSession(
     dir: string,
@@ -241,14 +258,28 @@ export function createSessionStore(
     );
   }
 
-  async function getSession(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined> {
+  async function getSession(dir: string): Promise<AgySessionRecord | undefined> {
     try {
       const store = await loadStore();
-      return store[providerSessionKey(dir, sessionId)];
+      return store[path.resolve(dir)];
     } catch (error) {
       if (isCorruptStoreError(error)) return undefined;
       throw error;
     }
+  }
+
+  async function getProviderResume(
+    dir: string,
+    sessionId?: string,
+  ): Promise<AgySessionRecord | undefined> {
+    const record = await getSession(dir);
+    if (!record) return undefined;
+    const scoped = record.provider_sessions;
+    if (scoped && typeof scoped === "object") {
+      return scoped[providerResumeSlot(sessionId)];
+    }
+    // Pre-upgrade legacy record: safe to return because callers verify the TranscriptAnchor.
+    return record.last_transcript_anchor ? record : undefined;
   }
 
   async function getHistory(dir: string): Promise<AgyConversationEntry[]> {
@@ -378,24 +409,40 @@ export function createSessionStore(
         const key = path.resolve(dir);
         const record = store[key] ?? {};
         const updatedAt = new Date().toISOString();
-        const latest: AgySessionRecord = {
+        const latest: ProviderResumeRecord = {
           last_conversation_id: conversationId,
           last_model: model,
           ...(rawModelId ? { last_raw_model_id: rawModelId } : {}),
           last_agent: agent,
           updated_at: updatedAt,
         };
-        const resume = { ...latest, ...(anchor ? { last_transcript_anchor: anchor } : {}) };
-        if (sessionId !== undefined) store[providerSessionKey(dir, sessionId)] = resume;
-        // Explicit delegation/history still see the latest directory runs, but
-        // an unscoped provider must not automatically resume a scoped record.
-        const { history, unscoped_provider_resume: savedUnscoped, ...previous } = record;
-        const unscopedResume = sessionId !== undefined
-          ? (savedUnscoped ?? (previous.last_transcript_anchor ? previous : undefined))
-          : undefined;
+        const resume: ProviderResumeRecord = {
+          ...latest,
+          ...(anchor ? { last_transcript_anchor: anchor } : {}),
+        };
+        const { history, provider_sessions: existingSessions, ...previous } = record;
+        const nextSessions: Record<string, ProviderResumeRecord> = {
+          ...(existingSessions && typeof existingSessions === "object" ? existingSessions : {}),
+        };
+        // Preserve a pre-upgrade unscoped anchor if the first post-upgrade write is scoped.
+        if (
+          !existingSessions &&
+          sessionId !== undefined &&
+          previous.last_transcript_anchor &&
+          !nextSessions[providerResumeSlot(undefined)]
+        ) {
+          nextSessions[providerResumeSlot(undefined)] = previous;
+        }
+        const slot = providerResumeSlot(sessionId);
+        if (anchor) {
+          nextSessions[slot] = resume;
+        } else if (sessionId === undefined) {
+          delete nextSessions[slot];
+        }
+        const cappedSessions = capProviderSessions(nextSessions);
         store[key] = {
           ...(sessionId === undefined ? resume : latest),
-          ...(unscopedResume ? { unscoped_provider_resume: unscopedResume } : {}),
+          ...(Object.keys(cappedSessions).length > 0 ? { provider_sessions: cappedSessions } : {}),
           history: [
             { conversation_id: conversationId, model, ...(rawModelId ? { raw_model_id: rawModelId } : {}), agent, updated_at: updatedAt, summary },
             ...(Array.isArray(history) ? history : []).filter(
@@ -416,18 +463,17 @@ export function createSessionStore(
     return operation;
   }
 
-  return { getSession, getHistory, saveSession };
+  return { getSession, getProviderResume, getHistory, saveSession };
 }
 
 const defaultStore = createSessionStore();
 
-export function getSession(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined> {
-  return defaultStore.getSession(dir, sessionId);
+export function getSession(dir: string): Promise<AgySessionRecord | undefined> {
+  return defaultStore.getSession(dir);
 }
 
-export async function getProviderResume(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined> {
-  const record = await getSession(dir, sessionId);
-  return sessionId === undefined ? record?.unscoped_provider_resume ?? record : record;
+export function getProviderResume(dir: string, sessionId?: string): Promise<AgySessionRecord | undefined> {
+  return defaultStore.getProviderResume(dir, sessionId);
 }
 
 export function getHistory(dir: string): Promise<AgyConversationEntry[]> {

@@ -523,7 +523,7 @@ interface ProviderWorkspace {
 // Resolve spelling variants (./, ../) before lookup. Symlink aliases remain
 // separate provider workspaces; the directory lock owns full canonicalization.
 const providerWorkspaces = new Map<string, ProviderWorkspace>();
-const closingProviderWorkspaces = new Map<string, Promise<void>>();
+const closingProviderWorkspaces = new Map<string, { sessionId?: string; promise: Promise<void> }>();
 let bridgeReset: Promise<void> | undefined;
 
 function ensureProviderWorkspace(dir: string, sessionId?: string): ProviderWorkspace {
@@ -580,7 +580,7 @@ async function ensureProviderBridge(workspace: ProviderWorkspace): Promise<Provi
   // A retired server can still own the next server's stable config path.
   const key = providerSessionKey(workspace.dir, workspace.sessionId);
   const closing = closingProviderWorkspaces.get(key);
-  if (closing) await closing;
+  if (closing) await closing.promise;
   if (bridgeReset || providerWorkspaces.get(key) !== workspace) throw bridgeResetError();
   const startup = (workspace.bridge ??= { ready: startProviderBridge(workspace) });
   const state = await startup.ready;
@@ -819,7 +819,7 @@ async function closeProviderWorkspace(key: string, workspace: ProviderWorkspace)
   const { bridge, driver, suspended } = workspace;
   delete workspace.bridge;
   // A second retirement can overtake a replacement that never got to start.
-  const previous = closingProviderWorkspaces.get(key);
+  const previous = closingProviderWorkspaces.get(key)?.promise;
   const closing = (async () => {
     await driver?.close();
     if (suspended) await runImageCleanups(suspended.imageCleanups);
@@ -827,17 +827,21 @@ async function closeProviderWorkspace(key: string, workspace: ProviderWorkspace)
     if (state?.kind === "ready") await state.handle.stop();
   })();
   const tracked = Promise.all([previous, closing]).then(() => undefined);
-  closingProviderWorkspaces.set(key, tracked);
+  const entry = { sessionId: workspace.sessionId, promise: tracked };
+  closingProviderWorkspaces.set(key, entry);
   try {
     await tracked;
   } finally {
-    if (closingProviderWorkspaces.get(key) === tracked) closingProviderWorkspaces.delete(key);
+    if (closingProviderWorkspaces.get(key) === entry) closingProviderWorkspaces.delete(key);
   }
 }
 
 /** Close only an outgoing Pi session's work, including its private bridges. */
 export async function closeProviderSession(sessionId?: string): Promise<void> {
   const closing: Promise<void>[] = [];
+  for (const entry of closingProviderWorkspaces.values()) {
+    if (entry.sessionId === sessionId) closing.push(entry.promise);
+  }
   for (const [key, workspace] of providerWorkspaces) {
     if (workspace.sessionId === sessionId) closing.push(closeProviderWorkspace(key, workspace));
   }
@@ -846,21 +850,12 @@ export async function closeProviderSession(sessionId?: string): Promise<void> {
 
 /** Kill all driver processes and drop them; the next turn respawns lazily. */
 export async function closeProviderDrivers(): Promise<void> {
-  const drivers: AgyProviderDriver[] = [];
-  for (const [key, workspace] of providerWorkspaces) {
-    if (workspace.driver) drivers.push(workspace.driver);
-    clearTimeout(workspace.idleTimer);
-    delete workspace.idleTimer;
-    delete workspace.driver;
-    delete workspace.runner;
-    delete workspace.suspended;
-    delete workspace.diagnostics;
-    // Drivers must finish before the bridge servers are stopped.
-    pruneProviderWorkspace(key, workspace);
-  }
+  const existing = [...closingProviderWorkspaces.values()].map((entry) => entry.promise);
+  const closing = [...providerWorkspaces].map(([key, workspace]) =>
+    closeProviderWorkspace(key, workspace),
+  );
+  await Promise.all([...existing, ...closing, bridgeReset]);
   await clearImageStaging();
-  await Promise.all(drivers.map((driver) => driver.close()));
-  await Promise.all([resetProviderBridges(), ...closingProviderWorkspaces.values()]);
 }
 
 export interface AgyProviderStreamDeps {

@@ -266,3 +266,38 @@ it("ignores invalid raw-model history metadata without turning it into an alias"
   assert.deepEqual(await store.getHistory("/p"),[]);
   assert.match(await readFile(target,"utf8"),/bad-raw/);
 });
+
+it("nests capped per-session provider resumes under the directory key and preserves legacy upgrades", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agy-scoped-sessions-"));
+  const target = path.join(dir, "agy-sessions.json");
+  const legacyAnchor = { count: 2, fingerprint: "legacy-fp" };
+  await writeFile(
+    target,
+    JSON.stringify({
+      "/proj": {
+        last_conversation_id: "conv-legacy",
+        last_transcript_anchor: legacyAnchor,
+        last_model: "flash-medium",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      },
+    }),
+  );
+  const store = createSessionStore(target);
+
+  // Pre-upgrade legacy record is visible to a scoped caller (anchor still guards continuity).
+  assert.equal((await store.getProviderResume("/proj", "sess-a"))?.last_conversation_id, "conv-legacy");
+
+  // First scoped save preserves the legacy unscoped anchor and keeps top-level keys directory-only.
+  await store.saveSession("/proj", "conv-a", "flash-medium", undefined, "task a", undefined, undefined, { count: 3, fingerprint: "fp-a" }, "sess-a");
+  assert.equal((await store.getProviderResume("/proj", "sess-a"))?.last_conversation_id, "conv-a");
+  assert.equal((await store.getProviderResume("/proj"))?.last_conversation_id, "conv-legacy");
+  assert.equal(await store.getProviderResume("/proj", "sess-b"), undefined);
+
+  // Cap per-directory provider_sessions so old sessions do not grow the store unboundedly.
+  for (let i = 0; i < 25; i++) {
+    await store.saveSession("/proj", `conv-${i}`, "flash-medium", undefined, undefined, undefined, undefined, { count: 1, fingerprint: `fp-${i}` }, `sess-${i}`);
+  }
+  const raw = JSON.parse(await readFile(target, "utf8")) as Record<string, { provider_sessions?: Record<string, unknown> }>;
+  assert.deepEqual(Object.keys(raw), ["/proj"]);
+  assert.equal(Object.keys(raw["/proj"].provider_sessions ?? {}).length, 20);
+});
