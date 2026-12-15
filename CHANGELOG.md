@@ -5,7 +5,7 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
-## Unreleased
+## 0.10.6
 
 - The MCP bridge keeps an idle session for 20 minutes instead of 5, so a turn resumed inside the warm child's 15-minute prompt-cache window does not meet a 404 from the bridge it was already using.
 - `/agy` reports the cache hit rate of agy's usage row, so a prefix-cache regression is visible without reading agent logs.
