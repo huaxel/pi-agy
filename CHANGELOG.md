@@ -5,6 +5,10 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
+## Unreleased
+
+- Require `@juanbenjumea/pi-agent-runtime` 0.2.0, whose forced stop now interrupts a graceful shutdown already in progress instead of waiting out its remaining grace.
+
 ## 0.10.6
 
 - The MCP bridge keeps an idle session for 20 minutes instead of 5, so a turn resumed inside the warm child's 15-minute prompt-cache window does not meet a 404 from the bridge it was already using.

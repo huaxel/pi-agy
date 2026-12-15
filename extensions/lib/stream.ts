@@ -225,6 +225,11 @@ export interface StreamChunk {
  * would look like a fresh line, and a suffix that happens to parse as an
  * envelope would be applied as one. Which bytes land where depends on how the
  * OS split stdout, so the same run could succeed or not.
+ *
+ * This is deliberately not the runtime's `readFrames`: that reader treats an
+ * oversized frame as fatal and ends the stream, while agy recovers and keeps
+ * delivering the records after it. The bound here is a per-record cap on a
+ * stream the adapter keeps using, not a connection-ending violation.
  */
 export function appendStreamChunk(
   lineBuffer: string,
