@@ -5,7 +5,7 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
-## Unreleased
+## 0.10.7
 
 - Require `@juanbenjumea/pi-agent-runtime` 0.2.0, whose forced stop now interrupts a graceful shutdown already in progress instead of waiting out its remaining grace.
 
