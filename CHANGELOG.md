@@ -5,6 +5,12 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
+## Unreleased
+
+- The MCP bridge keeps an idle session for 20 minutes instead of 5, so a turn resumed inside the warm child's 15-minute prompt-cache window does not meet a 404 from the bridge it was already using.
+- `/agy` reports the cache hit rate of agy's usage row, so a prefix-cache regression is visible without reading agent logs.
+- Bridged tool schemas are advertised in a canonical order, so a Pi tool that is removed and re-added during a session no longer invalidates agy's cached tool catalog and replays the transcript.
+
 ## 0.10.5
 
 - Pi sessions in the same process can use Antigravity models independently, including a child session whose parent is waiting on a Pi tool.

@@ -18,7 +18,7 @@ import {
   peekProviderDriver,
   resetProviderBridges,
 } from "../extensions/lib/provider.js";
-import { BRIDGE_TOKEN_HEADER, DEFAULT_PARK_ESCALATE_MS } from "../extensions/lib/provider-mcp.js";
+import { BRIDGE_TOKEN_HEADER, DEFAULT_BRIDGE_SESSION_IDLE_MS, DEFAULT_PARK_ESCALATE_MS } from "../extensions/lib/provider-mcp.js";
 import { PROVIDER_DRIVER_IDLE_MS } from "../extensions/lib/provider-driver.js";
 import { afterEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -53,6 +53,14 @@ import { AGY_PROVIDER_ID, closeProviderDrivers } from "../extensions/lib/provide
 // Reset persistent provider drivers between tests so PATH-scoped fakes never cross-talk.
 afterEach(async () => {
   await closeProviderDrivers();
+});
+
+it("the bridge session outlives the warm-child prompt-cache window", () => {
+  // The child's idle clock starts when its turn settles, while the MCP
+  // session's last activity can be earlier. A shorter bridge window reaps the
+  // session while the warm child is still inside the prompt-cache window, so a
+  // resumed turn's next bridged tool call gets a 404.
+  assert.ok(DEFAULT_BRIDGE_SESSION_IDLE_MS > PROVIDER_DRIVER_IDLE_MS);
 });
 /**
  * Test-local provider catalog. Production ships no built-in model ids (agy
@@ -1141,11 +1149,14 @@ describe("provider streamSimple", () => {
         promptFallbackReason: undefined,
         deniedActions: undefined,
         cacheReadTokens: 90,
+        cacheInputTokens: 5,
       });
       await withFakeAgy("", async () => {
         const report = await runAgyDoctor(dir);
         assert.match(report.text, /last prompt: new messages only \(delta\)/);
-        assert.match(report.text, /last turn: 90 cache-read tokens/);
+        // 90 cached of 95 prompt tokens: the hit rate is what makes a regression
+        // visible without reading agent logs.
+        assert.match(report.text, /cache: 95% of 95 prompt tokens/);
         assert.match(report.text, /denied-action count not reported/);
       });
 
@@ -1163,7 +1174,7 @@ describe("provider streamSimple", () => {
       await withFakeAgy("", async () => {
         const report = await runAgyDoctor(dir);
         assert.match(report.text, /last prompt: full context \(earlier transcript changed; started fresh\)/);
-        assert.doesNotMatch(report.text, /cache-read tokens/);
+        assert.doesNotMatch(report.text, /prompt tokens|cache-read tokens/);
         assert.match(report.text, /0 denied action\(s\) reported last turn/);
       });
 

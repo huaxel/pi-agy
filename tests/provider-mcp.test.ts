@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
+  bridgeToolsFingerprint,
   BUILTIN_BRIDGE_TOOL_NAMES,
   LEAN_RESERVED_TOOL_NAMES,
   LEAN_TOOL_INFO_NAME,
@@ -96,11 +97,15 @@ describe("bridge tool name reservation", () => {
     await withIsolatedAgentDir(async () => {
       const dir = await mkdtemp(path.join(os.tmpdir(), "pi-agy-mcp-lean-catalog-"));
       const bridge = await startBridge(dir);
-      const [tool, large, colliding] = projectBridgeTools([
+      const projected = projectBridgeTools([
         { name: "target", description: "Fixture", parameters: { type: "object", required: ["value"], properties: { value: { type: "string", const: "fixture" } } } },
         { name: "large", parameters: { type: "object", properties: { value: { type: "string", description: "x".repeat(15_000) } } } },
         { name: LEAN_TOOL_INFO_NAME, parameters: { type: "object", properties: {} } },
       ], { reserved: LEAN_RESERVED_TOOL_NAMES });
+      const byPiName = (name: string) => projected.find((def) => def.piName === name)!;
+      const tool = byPiName("target");
+      const large = byPiName("large");
+      const colliding = byPiName(LEAN_TOOL_INFO_NAME);
       assert.notEqual(colliding.name, LEAN_TOOL_INFO_NAME);
       let parks = 0;
       bridge.setParkHandler(() => { parks += 1; return false; });
@@ -195,6 +200,29 @@ describe("bridge tool name reservation", () => {
       ],
     );
     for (const tool of tools) assert.ok(!BUILTIN_BRIDGE_TOOL_NAMES.has(tool.name));
+  });
+
+  it("orders projected tools canonically, so a permuted tool list keeps the cache prefix", () => {
+    // The catalog is part of agy's cached prompt and its fingerprint keys the
+    // stored resume record, where a changed key means a full prompt. Pi keeps
+    // the order of tools that stay active and appends new ones, so a tool that
+    // is removed and re-added arrives permuted; a canonical order makes that a
+    // no-op instead of a replayed transcript.
+    const sources: ProviderToolSource[] = [
+      { name: "zeta", description: "z", parameters: { type: "object" } },
+      { name: "alpha", description: "a", parameters: { type: "object" } },
+      { name: "mid", description: "m", parameters: { type: "object" } },
+    ];
+    const names = (defs: ReturnType<typeof projectBridgeTools>) => defs.map((tool) => tool.name);
+    const canonical = ["alpha", "mid", "zeta"];
+    assert.deepEqual(names(projectBridgeTools(sources)), canonical);
+    assert.deepEqual(names(projectBridgeTools([...sources].reverse())), canonical);
+    const fingerprint = (defs: ReturnType<typeof projectBridgeTools>) => bridgeToolsFingerprint(defs);
+    assert.equal(
+      fingerprint(projectBridgeTools([...sources].reverse())),
+      fingerprint(projectBridgeTools(sources)),
+      "the fingerprint moved with the tool order",
+    );
   });
 
   it("advertises exactly the built-ins the reservation set protects", async () => {
@@ -351,12 +379,12 @@ describe("MCP bridge", () => {
     });
   });
 
-  it("bounds sessions", async () => {
+  it("evicts an idle session at the cap instead of refusing the newcomer", async () => {
     await withIsolatedAgentDir(async () => {
       const dir = await mkdtemp(path.join(os.tmpdir(), "pi-agy-mcp-dir-"));
       // A long idle window keeps the reaper out of the picture: this test is
-      // about the cap refusing a second session, and a short window let the
-      // reaper free the slot mid-assertion, making the rejection flap.
+      // about the cap, and a short window would let the sweep free the slot
+      // mid-assertion, making the eviction flap.
       const handle = await startMcpBridge(dir, { sessionCap: 1, sessionIdleMs: 60_000 });
       assert.ok(handle);
       handles.push(handle);
@@ -376,18 +404,26 @@ describe("MCP bridge", () => {
       assert.equal(unknown.status, 404);
       await unknown.arrayBuffer();
       const clientA = await connectClient(handle.url, token);
-      await assert.rejects(connectClient(handle.url, token), /503|Service Unavailable|Streamable HTTP error/);
-      await clientA.close();
+      // A child that was killed or replaced never sends DELETE, so its idle
+      // session must not lock the newcomer out of the only slot. Wait out the
+      // eviction grace, which keeps a mid-handshake session from being taken.
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      const clientB = await connectClient(handle.url, token);
+      try {
+        assert.equal((await clientB.listTools()).tools.length, 5);
+        await assert.rejects(clientA.listTools(), "the evicted session answered after its slot was reclaimed");
+      } finally {
+        await Promise.allSettled([clientA.close(), clientB.close()]);
+      }
     });
   });
 
-  it("reclaims an idle slot", async () => {
+  it("reclaims an idle session after its window", async () => {
     await withIsolatedAgentDir(async () => {
       const dir = await mkdtemp(path.join(os.tmpdir(), "pi-agy-mcp-dir-"));
       const idleMs = 50;
       // Manual sweep: with a 50 ms idle window an automatic reaper can close the
-      // second session between the handshake's requests, which is a race in the
-      // test, not in the cap. Reclaim at a known point instead.
+      // session between requests, which is a race in the test, not in the sweep.
       const handle = await startMcpBridge(dir, { sessionCap: 1, sessionIdleMs: idleMs, idleSweep: "manual" });
       assert.ok(handle);
       handles.push(handle);
@@ -395,16 +431,14 @@ describe("MCP bridge", () => {
       // Keep the session open: an explicit close terminates it, which frees the
       // slot without any reaping and would make the assertion vacuous.
       const first = await connectClient(handle.url, token);
-      await assert.rejects(connectClient(handle.url, token), /503|Service Unavailable|Streamable HTTP error/);
-      // Idle past the window, the sweep frees the slot for a new session.
       await new Promise((resolve) => setTimeout(resolve, idleMs + 10));
       await handle.reapIdleSessions();
+      await assert.rejects(first.listTools(), "the reaped session answered after its window");
       const second = await connectClient(handle.url, token);
       try {
         assert.equal((await second.listTools()).tools.length, 5);
       } finally {
-        await second.close();
-        await first.close();
+        await Promise.allSettled([second.close(), first.close()]);
       }
     });
   });

@@ -491,6 +491,8 @@ interface ProviderDiagnostics {
   conversationRestarted?: boolean;
   /** Positive native per-turn cache reads; absent if none were reported. */
   cacheReadTokens?: number;
+  /** The same turn's non-cached input tokens, so the cache hit rate can be read. */
+  cacheInputTokens?: number;
   /** Structured denial count only; undefined when the CLI did not report it. */
   deniedActions?: number;
   /** Native tools agy's own policy refused last turn, by tool name. */
@@ -1423,6 +1425,7 @@ export function createAgyStreamSimple(
         const currentWorkspace = providerWorkspaces.get(skey);
         if (currentWorkspace && turnDiagnostics && currentWorkspace.diagnostics === turnDiagnostics) {
           const cacheReadTokens = result.usage?.cacheRead;
+          const inputTokens = result.usage?.input;
           currentWorkspace.diagnostics = {
             ...turnDiagnostics,
             deniedActions: result.deniedActions?.length,
@@ -1434,6 +1437,9 @@ export function createAgyStreamSimple(
                 }
               : {}),
             ...(cacheReadTokens !== undefined && cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+            ...(cacheReadTokens !== undefined && cacheReadTokens > 0 && inputTokens !== undefined && inputTokens > 0
+              ? { cacheInputTokens: inputTokens }
+              : {}),
           };
         }
         setActivityStatus(undefined);

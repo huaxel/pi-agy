@@ -444,7 +444,20 @@ async function providerCheck(cwd: string, signal?: AbortSignal): Promise<AgyDoct
         parts.push(`last prompt: full context${diagnostics.promptFallbackReason ? ` (${diagnostics.promptFallbackReason}${restarted})` : ""}`);
       }
       if (diagnostics?.cacheReadTokens !== undefined) {
-        parts.push(`last turn: ${diagnostics.cacheReadTokens} cache-read tokens`);
+        // agy reports cached and freshly-read input separately, and its usage
+        // row is the final step of the turn rather than a turn total, so this
+        // names the measure instead of claiming a per-turn figure. The share is
+        // what makes a prefix-cache regression visible without agent logs.
+        const inputTokens = diagnostics.cacheInputTokens;
+        const promptTokens = inputTokens === undefined ? undefined : diagnostics.cacheReadTokens + inputTokens;
+        const cachedPercent = promptTokens
+          ? Math.round((diagnostics.cacheReadTokens / promptTokens) * 100)
+          : undefined;
+        parts.push(
+          promptTokens === undefined || cachedPercent === undefined
+            ? `last turn: ${diagnostics.cacheReadTokens} cache-read tokens`
+            : `cache: ${cachedPercent}% of ${promptTokens} prompt tokens`,
+        );
       }
       if (diagnostics) {
         parts.push(diagnostics.deniedActions === undefined

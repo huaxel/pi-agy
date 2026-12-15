@@ -162,6 +162,13 @@ export const LEAN_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([
  * Project Pi tools into bridge definitions: exclude self-delegation,
  * sanitize MCP names, drop unserializable schemas. First-seen wins on
  * collisions so output is deterministic.
+ *
+ * The result is ordered by advertised name, not by Pi's tool order. The catalog
+ * is part of agy's cached prompt and its fingerprint keys the stored resume
+ * record, so a permutation of the same set would otherwise reprice a full
+ * prompt for no content change. Pi keeps the order of tools that stay active
+ * and appends new ones, so a set that was removed and re-added arrives
+ * permuted; sorting makes that a no-op.
  */
 export function projectBridgeTools(
   sources: ProviderToolSource[],
@@ -199,7 +206,7 @@ export function projectBridgeTools(
       inputSchema,
     });
   }
-  return defs;
+  return defs.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 }
 
 /** Fingerprint the bridged catalog: changes recycle the driver (fresh ListTools). */

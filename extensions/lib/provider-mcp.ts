@@ -43,6 +43,7 @@ import {
 } from "./provider-mcp-config.js";
 import { truncate } from "./output.js";
 import { isBridgeInputWithinBudget } from "./bridge-input-budget.js";
+import { PROVIDER_DRIVER_IDLE_MS } from "./provider-driver.js";
 import { createReadOnlyBridgeTools, stringArg, toolText } from "./provider-mcp-tools.js";
 import { BUILTIN_BRIDGE_TOOL_NAMES, LEAN_TOOL_INFO_NAME, POLL_TOOL_NAME, type BridgeToolDef } from "./provider-tools.js";
 
@@ -53,6 +54,19 @@ export { BUILTIN_BRIDGE_TOOL_NAMES } from "./provider-tools.js";
 export const DEFAULT_PARK_ESCALATE_MS = 20_000;
 /** Leave headroom under agy’s 180s MCP deadline. */
 const DEFAULT_POLL_WAIT_MS = 110_000;
+/**
+ * An MCP session belongs to a warm agy child. The child is replaced only after
+ * the provider's cache window, so keep its bridge session alive a little longer
+ * than that: a turn resumed inside the cache window must not meet a 404 from
+ * its own bridge. The workspace/bridge teardown still closes it immediately.
+ */
+export const DEFAULT_BRIDGE_SESSION_IDLE_MS = PROVIDER_DRIVER_IDLE_MS + 5 * 60_000;
+/**
+ * How long a session must have been idle before a full bridge may take its
+ * slot. A session active long enough to be re-used across a child's respawn is
+ * the one worth reclaiming; one idle for milliseconds may be mid-handshake.
+ */
+const EVICTION_MIN_IDLE_MS = 1_000;
 const MAX_LEAN_TOOL_INFO_CHARS = 12_000;
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -132,6 +146,7 @@ export interface StartMcpBridgeOptions {
   escalateAfterMs?: number;
   pollWaitMs?: number;
   sessionCap?: number;
+  /** Close idle MCP sessions after this long. Default outlives the warm-child cache window. */
   sessionIdleMs?: number;
   /**
    * `"manual"` leaves idle reclamation to `reapIdleSessions()` instead of the
@@ -387,7 +402,9 @@ export async function startMcpBridge(
   let leanHome: Promise<LeanBridgeProfile> | undefined;
   let stopping = false;
   const sessionCap = Number.isFinite(options?.sessionCap) && (options?.sessionCap ?? 16) > 0 ? Math.floor(options?.sessionCap ?? 16) : 16;
-  const sessionIdleMs = Number.isFinite(options?.sessionIdleMs) && (options?.sessionIdleMs ?? 300_000) > 0 ? options?.sessionIdleMs ?? 300_000 : 300_000;
+  const sessionIdleMs = Number.isFinite(options?.sessionIdleMs) && (options?.sessionIdleMs ?? DEFAULT_BRIDGE_SESSION_IDLE_MS) > 0
+    ? options?.sessionIdleMs ?? DEFAULT_BRIDGE_SESSION_IDLE_MS
+    : DEFAULT_BRIDGE_SESSION_IDLE_MS;
   const closeSession = async (id: string, session: BridgeSession) => {
     if (sessions.get(id) !== session) return;
     sessions.delete(id);
@@ -410,6 +427,32 @@ export async function startMcpBridge(
       if (session.active === 0 && session.parks === 0 && now - session.last >= sessionIdleMs) idle.push([id, session]);
     }
     await Promise.all(idle.map(([id, session]) => closeSession(id, session)));
+  };
+  /**
+   * Free one slot by closing the least recently used session that owns no
+   * request.
+   *
+   * A child that is killed, replaced, or times out never sends MCP `DELETE`, so
+   * its session lingers until the idle sweep. Refusing the arriving child
+   * instead broke a live child and left the orphan holding the only slot.
+   * Eviction still waits out `EVICTION_MIN_IDLE_MS`: a session that has been
+   * idle for less than that can be between the requests of its own handshake,
+   * and closing it would answer the newcomer now and break it a moment later.
+   * Closing is started, not awaited: the entry leaves the map synchronously, so
+   * the arriving `initialize` sees the slot free without interleaving with a
+   * concurrent admission.
+   */
+  const evictLeastRecentlyUsedIdle = (): boolean => {
+    const cutoff = Date.now() - EVICTION_MIN_IDLE_MS;
+    let victim: [string, BridgeSession] | undefined;
+    for (const entry of sessions) {
+      const session = entry[1];
+      if (session.active !== 0 || session.parks !== 0 || session.last > cutoff) continue;
+      if (!victim || session.last < victim[1].last) victim = entry;
+    }
+    if (!victim) return false;
+    void closeSession(victim[0], victim[1]);
+    return true;
   };
   const sweep =
     options?.idleSweep === "manual"
@@ -435,7 +478,11 @@ export async function startMcpBridge(
         return { transport: session.transport, session };
       }
       if (!body || typeof body !== "object" || (body as { method?: string }).method !== "initialize") return undefined;
-      if (stopping || sessions.size + pendingSessions.size >= sessionCap) return undefined;
+      if (stopping) return undefined;
+      // At the cap, a slot comes from an idle session before the newcomer is refused.
+      if (sessions.size + pendingSessions.size >= sessionCap) {
+        if (!evictLeastRecentlyUsedIdle() || sessions.size + pendingSessions.size >= sessionCap) return undefined;
+      }
       let removeSession = (): void => undefined;
       let session!: BridgeSession;
       const transport = new StreamableHTTPServerTransport({
