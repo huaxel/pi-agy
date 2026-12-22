@@ -1,6 +1,9 @@
-# @juanbenjumea/pi-agy
+# pi-agy
 
-Use Google's Antigravity models inside Pi via the official `agy` CLI — no API key, no separate login.
+**Run Gemini (Neon, Helium, Carbon, Hydrogen) and Claude models in Pi through Google's official Antigravity CLI (`agy`) — no API key, no token ever leaves `agy`.**
+
+[![npm version](https://img.shields.io/npm/v/@juanbenjumea/pi-agy)](https://www.npmjs.com/package/@juanbenjumea/pi-agy)
+[![npm downloads](https://img.shields.io/npm/dm/@juanbenjumea/pi-agy)](https://www.npmjs.com/package/@juanbenjumea/pi-agy)
 
 ```bash
 pi install npm:@juanbenjumea/pi-agy
@@ -8,27 +11,63 @@ pi install npm:@juanbenjumea/pi-agy
 
 Requires Pi on Node.js >= 22.19.0 and an installed, signed-in `agy` CLI.
 
-## Setup
+## Quick start
 
-```bash
-pi install npm:@juanbenjumea/pi-agy
-# if agy isn't installed yet:
-curl -fsSL https://antigravity.google/cli/install.sh | bash   # Windows: irm https://antigravity.google/cli/install.ps1 | iex
-```
+1. Install the package:
 
-Run `agy` once to sign in (or run `/agy setup` / `/login antigravity` inside Pi), then pick `antigravity/*` in `/model`.
+   ```bash
+   pi install npm:@juanbenjumea/pi-agy
+   ```
 
-## Why this approach
+2. If `agy` isn't installed yet:
 
-| | Auth | Calls Google | Models |
-|---|---|---|---|
-| **pi-agy** | `agy`, untouched | official `agy` binary (`stream-json`) | `agy models` |
-| `pi-antigravity` & forks | own OAuth in `auth.json` | package directly (`cloudcode-pa.googleapis.com`) | Cloud Code Assist API |
-| *ref:* T3 Code (not Pi) | Antigravity runtime | official `agy` binary (`agy acp`) | CLI ACP handshake |
+   ```bash
+   curl -fsSL https://antigravity.google/cli/install.sh | bash   # Windows: irm https://antigravity.google/cli/install.ps1 | iex
+   ```
 
-This package never holds a Google token or talks to Google's APIs — it only drives the `agy` binary. It is not affiliated with or endorsed by Google; whether third-party harnesses may drive `agy` is Google's call, so use an account you're comfortable taking that risk on.
+3. Sign in by running `agy` once, or use `/agy setup` / `/login antigravity` inside Pi.
 
-> Don't install `@estebanforge/pi-antigravity-bridge` alongside this package — both register `antigravity/*` and `/agy`.
+4. Pick any `antigravity/*` model in `/model`.
+
+## Models
+
+Models come live from `agy models`, so new ones appear without a package update. Examples from `agy` 1.6.1:
+
+- **Gemini 4 Neon, Carbon, Helium, Hydrogen** — low / medium / high / xhigh thinking tiers
+- **Gemini Pro Orchestrator** (Neon, Carbon)
+- **Claude Opus 5.5, Claude Sonnet 5.5** — low / medium / high thinking tiers
+
+Multi-tier families collapse into one `/model` entry with a thinking toggle. Whatever your installed `agy models` reports is the source of truth.
+
+## What you get
+
+- **Every `agy` model in `/model`** — the catalog comes from `agy models`; multi-tier families collapse into one entry with a thinking toggle.
+- **Session continuity** — a warm `agy` process per Pi session and directory, transcript-anchored resume across restarts, and image attachments.
+- **Your tools, your approvals** — Pi's active tools are exposed to agy over a local, token-authenticated MCP bridge. agy's own shell and write tools are denied, so mutations go through Pi's approvals and diffs. Reads and global `agy` MCP servers are not sandboxed. Opt out with `/agy bridge off`.
+- **Delegation, foreground or background** — `/agy` and the `agy_execute` tool run self-contained tasks in `plan`, `accept-edits`, or `sandbox` mode. Use `background=true` with `agy_tasks` for long runs, `continue` / `conversation_id` to resume, and `json_schema` to get a validated `structured_output` alongside the reply.
+- **Quota awareness** — `/agy usage`, `/agy quota`, and `/agy doctor` show account limits and bridge health before a turn fails; `quotaBalancing` can steer the default model toward the cooler quota group.
+- **Guardrails on write runs** — `accept-edits` delegation shows pre-run git dirt and the repository's detected verification command (and the file that defines it) before asking for approval, then attributes changed files against that baseline.
+
+## What pi-agy does that others don't
+
+Based on the other `agy` bridges' published READMEs (Dec 2026):
+
+| Capability | pi-agy | Other agy bridges |
+| --- | --- | --- |
+| **Schema-validated delegation** | `agy_execute(json_schema=...)` returns a validated `structured_output` separate from the reply text | text-only delegation |
+| **Write-run guardrails** | `accept-edits` shows pre-run git dirt and the repo's verify command (with its defining file) before approval, then attributes changes against the baseline | approval prompt only, if any |
+| **Quota-aware default routing** | `quotaBalancing` picks the default model from recent usage balance; `defaultModelCommand` lets a script choose | fixed default alias |
+| **Prompt-cache discipline** | Stable per-workspace bridge and image paths, canonical tool ordering, a warm child sized to the cache window, and cache-hit rate in `/agy` | session reuse; cache behavior not reported |
+
+## Account safety
+
+This package never holds a Google token and never calls Google's APIs:
+
+- It does not ship an OAuth client and never writes to `auth.json`.
+- Every model turn is the `agy` child process of your installed, signed-in CLI.
+- Sign-in is relayed from `agy`'s own login flow (`/login antigravity`, `/agy setup`).
+
+Install only one Antigravity provider at a time — another package that registers `antigravity/*` or `/agy` will collide with this one. This package is not affiliated with or endorsed by Google.
 
 ## Usage
 
@@ -79,7 +118,10 @@ Uses `@juanbenjumea/pi-agent-runtime` (Pi supplies peer packages).
 npm run gate           # typecheck + full test suite + tarball check + bridge contracts
 npm run gate:portable  # portable CI subset (macOS/Windows)
 npm test               # full suite including replayed agy protocol corpus
+npm run check:release-notes  # keep release notes around 2-3 rows (~200 words)
 ```
+
+Enable the tracked pre-push hook once per clone with `git config core.hooksPath .githooks`.
 
 See [tests/fixtures/agy-corpus/README.md](tests/fixtures/agy-corpus/README.md) for protocol corpus updates.
 
