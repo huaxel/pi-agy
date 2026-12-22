@@ -10,12 +10,13 @@
  * capture needs a signed-in `agy` and spends a little quota.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { startMcpBridge } from "../extensions/lib/provider-mcp.js";
 import { killProcessTree } from "../extensions/lib/spawn.js";
 
 const execAsync = promisify(execFile);
@@ -530,8 +531,269 @@ async function runCapture(client: ProbeClient, cwd: string, workspaceFile: strin
   return results;
 }
 
+async function runMcpAttach(workspace: string, agentDir: string): Promise<Record<string, unknown>> {
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  const bridge = await startMcpBridge(workspace, { idleSweep: "manual" });
+  if (!bridge) throw new Error("bridge did not start");
+  try {
+    const config = JSON.parse(
+      await readFile(path.join(bridge.configDir, ".agents", "mcp_config.json"), "utf8"),
+    ) as { mcpServers: Record<string, { serverUrl: string; headers: Record<string, string> }> };
+    const entry = config.mcpServers["pi-agy-tools"];
+    if (!entry) throw new Error("bridge config has no pi-agy-tools entry");
+    const token = entry.headers["x-pi-agy-token"];
+    const candidates: Array<{ label: string; mcpServers: unknown[] }> = [
+      {
+        label: "ACP HTTP: type http + headers array",
+        mcpServers: [{ name: "pi-agy-tools", type: "http", url: entry.serverUrl, headers: [{ name: "x-pi-agy-token", value: token }] }],
+      },
+      {
+        label: "headers array, no type",
+        mcpServers: [{ name: "pi-agy-tools", url: entry.serverUrl, headers: [{ name: "x-pi-agy-token", value: token }] }],
+      },
+      {
+        label: "type http + headers object",
+        mcpServers: [{ name: "pi-agy-tools", type: "http", url: entry.serverUrl, headers: { "x-pi-agy-token": token } }],
+      },
+    ];
+    const client = new ProbeClient({ cwd: workspace });
+    try {
+      await client.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: "pi-agy-probe", version: "0.0.0" },
+      });
+      const attempts: Array<Record<string, unknown>> = [];
+      for (const candidate of candidates) {
+        try {
+          const session = await client.request<Record<string, unknown>>("session/new", {
+            cwd: workspace,
+            mcpServers: candidate.mcpServers,
+          });
+          const sessionId = String(session.sessionId);
+          const choices = readConfigChoices(session);
+          for (const choice of choices) {
+            await client.request("session/set_config_option", {
+              sessionId,
+              configId: choice.configId,
+              value: choice.value,
+              type: "id",
+            });
+          }
+          const before = bridge.describe();
+          const promptResult = await client.request<Record<string, unknown>>(
+            "session/prompt",
+            { sessionId, prompt: [{ type: "text", text: "Reply with exactly ACP-MCP-OK and nothing else." }] },
+            PROMPT_TIMEOUT_MS,
+          );
+          const after = bridge.describe();
+          attempts.push({ label: candidate.label, accepted: true, sessionKeys: Object.keys(session), before, after, stopReason: promptResult.stopReason, frames: client.frames.length });
+          return { attached: candidate.label, sessionId, before, after, attempts };
+        } catch (error) {
+          attempts.push({ label: candidate.label, accepted: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return { attached: undefined, attempts };
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await bridge.stop();
+  }
+}
+
+async function runPermissionsProbe(workspace: string): Promise<Record<string, unknown>> {
+  const results: Record<string, unknown> = {};
+  const setup = async (client: ProbeClient): Promise<string> => {
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: "pi-agy-probe", version: "0.0.0" },
+    });
+    const session = await client.request<Record<string, unknown>>("session/new", { cwd: workspace, mcpServers: [] });
+    const sessionId = String(session.sessionId);
+    for (const choice of readConfigChoices(session)) {
+      await client.request("session/set_config_option", {
+        sessionId,
+        configId: choice.configId,
+        value: choice.value,
+        type: "id",
+      });
+    }
+    return sessionId;
+  };
+
+  const runPrompt = async (
+    client: ProbeClient,
+    sessionId: string,
+    text: string,
+    onPermission: (params: unknown) => { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } },
+  ): Promise<Record<string, unknown>> => {
+    const requests: unknown[] = [];
+    const updates: Record<string, unknown>[] = [];
+    client.onUpdate = (_session, update) => updates.push(update);
+    client.onServerRequest = async (_id, method, params) => {
+      if (method !== "session/request_permission") return undefined;
+      requests.push(params);
+      return { result: onPermission(params) };
+    };
+    let result: Record<string, unknown> | undefined;
+    let error: string | undefined;
+    try {
+      result = await client.request<Record<string, unknown>>(
+        "session/prompt",
+        { sessionId, prompt: [{ type: "text", text }] },
+        PROMPT_TIMEOUT_MS,
+      );
+    } catch (caught) {
+      error = caught instanceof Error ? caught.message : String(caught);
+    }
+    client.onServerRequest = undefined;
+    client.onUpdate = undefined;
+    const toolUpdates = updates
+      .filter((update) => /tool_call/i.test(String(update.sessionUpdate ?? "")))
+      .map((update) => ({ kind: update.sessionUpdate, name: update.name, status: update.status, title: update.title }));
+    return {
+      requests: requests.map((request) => {
+        const params = request as { toolCall?: { name?: string; kind?: string; title?: string }; options?: unknown };
+        return { tool: params.toolCall?.name, kind: params.toolCall?.kind, title: params.toolCall?.title, options: params.options };
+      }),
+      toolUpdates,
+      stopReason: result?.stopReason,
+      error,
+      text: updates.map(textOf).filter(Boolean).join(""),
+    };
+  };
+
+  const client = new ProbeClient({ cwd: workspace });
+  try {
+    const sessionId = await setup(client);
+    results.denyCommand = await runPrompt(client, sessionId, "Run the shell command `printf ACP-DENY-OK` and reply with its stdout only.", () => ({
+      outcome: { outcome: "selected", optionId: "deny" },
+    }));
+    results.writeDefault = await runPrompt(client, sessionId, "Create a file named probe-write.txt containing the word hello.", () => ({
+      outcome: { outcome: "selected", optionId: "allow" },
+    }));
+    const modeSet = await client.request("session/set_config_option", {
+      sessionId,
+      configId: "mode",
+      value: "accept-edits",
+      type: "id",
+    });
+    results.modeSet = modeSet;
+    results.commandAcceptEdits = await runPrompt(client, sessionId, "Run the shell command `printf ACP-ACCEPT-OK` and reply with its stdout only.", () => ({
+      outcome: { outcome: "selected", optionId: "allow" },
+    }));
+  } finally {
+    await client.close();
+  }
+
+  const skipClient = new ProbeClient({ cwd: workspace, args: ["--dangerously-skip-permissions"] });
+  try {
+    const sessionId = await setup(skipClient);
+    results.commandSkip = await runPrompt(skipClient, sessionId, "Run the shell command `printf ACP-SKIP-OK` and reply with its stdout only.", () => ({
+      outcome: { outcome: "cancelled" },
+    }));
+  } finally {
+    await skipClient.close();
+  }
+
+  return results;
+}
+
+async function stageGeminiDirWithDeny(): Promise<string> {
+  const realGemini = path.join(os.homedir(), ".gemini");
+  const staged = await mkdtemp(path.join(os.tmpdir(), "pi-agy-acp-gemini-"));
+  for (const entry of await readdir(realGemini, { withFileTypes: true })) {
+    if (entry.name === "antigravity-cli") continue;
+    await symlink(path.join(realGemini, entry.name), path.join(staged, entry.name));
+  }
+  const realAppData = path.join(realGemini, "antigravity-cli");
+  const stagedAppData = path.join(staged, "antigravity-cli");
+  await mkdir(stagedAppData, { recursive: true, mode: 0o700 });
+  for (const entry of await readdir(realAppData, { withFileTypes: true })) {
+    if (entry.name === "settings.json") continue;
+    await symlink(path.join(realAppData, entry.name), path.join(stagedAppData, entry.name));
+  }
+  let existing: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path.join(realAppData, "settings.json"), "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existing = parsed as Record<string, unknown>;
+  } catch {
+    // no user settings; keep the staged document narrow
+  }
+  const basePermissions =
+    existing.permissions && typeof existing.permissions === "object" && !Array.isArray(existing.permissions)
+      ? (existing.permissions as Record<string, unknown>)
+      : {};
+  const deny = Array.isArray(basePermissions.deny) ? [...(basePermissions.deny as unknown[])] : [];
+  for (const rule of ["command(*)", "write_file(*)"]) {
+    if (!deny.includes(rule)) deny.push(rule);
+  }
+  const stagedSettings = { ...existing, permissions: { ...basePermissions, deny } };
+  await writeFile(path.join(stagedAppData, "settings.json"), JSON.stringify(stagedSettings, null, 2), { mode: 0o600 });
+  return staged;
+}
+
+async function runDenySettingsProbe(workspace: string): Promise<Record<string, unknown>> {
+  const staged = await stageGeminiDirWithDeny();
+  const client = new ProbeClient({ cwd: workspace, args: ["--gemini-dir", staged] });
+  const results: Record<string, unknown> = {};
+  try {
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: "pi-agy-probe", version: "0.0.0" },
+    });
+    const session = await client.request<Record<string, unknown>>("session/new", { cwd: workspace, mcpServers: [] });
+    const sessionId = String(session.sessionId);
+    for (const choice of readConfigChoices(session)) {
+      await client.request("session/set_config_option", { sessionId, configId: choice.configId, value: choice.value, type: "id" });
+    }
+    const runPrompt = async (text: string): Promise<Record<string, unknown>> => {
+      const requests: unknown[] = [];
+      const updates: Record<string, unknown>[] = [];
+      client.onUpdate = (_session, update) => updates.push(update);
+      client.onServerRequest = async (_id, method, params) => {
+        if (method !== "session/request_permission") return undefined;
+        requests.push((params as { toolCall?: { name?: string } }).toolCall?.name);
+        return { result: { outcome: { outcome: "selected", optionId: "allow" } } };
+      };
+      let result: Record<string, unknown> | undefined;
+      let error: string | undefined;
+      try {
+        result = await client.request<Record<string, unknown>>(
+          "session/prompt",
+          { sessionId, prompt: [{ type: "text", text }] },
+          PROMPT_TIMEOUT_MS,
+        );
+      } catch (caught) {
+        error = caught instanceof Error ? caught.message : String(caught);
+      }
+      client.onServerRequest = undefined;
+      client.onUpdate = undefined;
+      return {
+        requests,
+        updates: updates
+          .filter((update) => /tool_call/i.test(String(update.sessionUpdate ?? "")))
+          .map((update) => ({ kind: update.sessionUpdate, name: update.name, status: update.status, title: update.title, rawOutput: update.rawOutput })),
+        stopReason: result?.stopReason,
+        error,
+        text: updates.map(textOf).filter(Boolean).join(""),
+      };
+    };
+    results.deniedWrite = await runPrompt("Create a file named denied-by-settings.txt containing the word x.");
+    results.deniedCommand = await runPrompt("Run the shell command `printf ACP-SETTINGS-DENY` and reply with its stdout only.");
+  } finally {
+    await client.close();
+    await rm(staged, { recursive: true, force: true });
+  }
+  return results;
+}
+
 async function main(): Promise<void> {
-  const mode = process.argv[2] === "capture" ? "capture" : "discover";
+  const arg = process.argv[2];
+  const mode = arg === "capture" || arg === "mcp" || arg === "permissions" || arg === "deny-settings" ? arg : "discover";
   const workspace = await mkdtemp(path.join(os.tmpdir(), "pi-agy-acp-probe-"));
   await writeFile(path.join(workspace, "notes.md"), "# Scratch notes\n\nThe ACP probe runs here.\n");
   let version = "unknown";
@@ -539,6 +801,38 @@ async function main(): Promise<void> {
     version = (await execAsync("agy", ["--version"])).stdout.trim().split("\n")[0];
   } catch {
     // reported below
+  }
+
+  if (mode === "deny-settings") {
+    try {
+      const result = await runDenySettingsProbe(workspace);
+      console.log(JSON.stringify({ version, ...result }, null, 2));
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+    return;
+  }
+
+  if (mode === "permissions") {
+    try {
+      const result = await runPermissionsProbe(workspace);
+      console.log(JSON.stringify({ version, ...result }, null, 2));
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+    return;
+  }
+
+  if (mode === "mcp") {
+    const agentDir = await mkdtemp(path.join(os.tmpdir(), "pi-agy-acp-probe-agent-"));
+    try {
+      const result = await runMcpAttach(workspace, agentDir);
+      console.log(JSON.stringify({ version, ...result }, null, 2));
+    } finally {
+      await rm(agentDir, { recursive: true, force: true });
+      await rm(workspace, { recursive: true, force: true });
+    }
+    return;
   }
 
   const client = new ProbeClient({ cwd: workspace });

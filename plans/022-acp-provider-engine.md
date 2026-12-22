@@ -44,7 +44,13 @@ Five of six listed agy providers present "official `agy acp`" as their headline 
 
 **Outcome (agy 1.6.1):** `tests/acp-probe.ts` + `tests/fixtures/agy-acp-corpus/` now cover items 1–8: initialize capabilities (`mcpCapabilities.http: true`, `sessionCapabilities` resume/close/load/list/additionalDirectories/fork, prompt image/audio/embeddedContext), `session/new` models/modes/configOptions, `session/set_config_option` for model + `thought_level`, exact token usage in both prompt result and `usage_update._meta.antigravity.turnUsage` (plus context `used`/`size`), `session/load` resume with history intact, `session/request_permission` shape (`run_command`, options `allow`/`allow_once` + `deny`/`reject_once`), and `session/cancel` resolving with `stopReason: "cancelled"` while the process stays alive.
 
-**Still open before Step 2:** item 9 (HTTP MCP bridge attach shape and catalog listing) and permission behavior under `--dangerously-skip-permissions` / deny rules. Treat both as the first checks when wiring the driver; `mcpCapabilities.http: true` says HTTP is supported but not the entry schema.
+**Also verified (same day, probe modes `mcp`, `permissions`, `deny-settings`):**
+
+- **Bridge attach works over ACP.** `session/new` accepts `mcpServers: [{ name: "pi-agy-tools", type: "http", url, headers: [{ name: "x-pi-agy-token", value }] }]`; agy listed the bridge catalog immediately (`toolsListed` → 1, `toolCount` 5) with no `--add-dir`/`mcp_config.json`. The driver no longer needs the bridge config dir in `--add-dir` on ACP; keep the stable image dir though.
+- **Permissions cannot be the no-native-write barrier.** In `default` mode only `run_command` emits `session/request_permission` (deny → tool call `failed`, empty text, `end_turn`); `write_file` ran with no request. `accept-edits` still asks for commands; `--dangerously-skip-permissions` asks for nothing.
+- **Deny rules work via a staged private `--gemini-dir`.** Merging the user's `permissions` block with `command(*)`/`write_file(*)` into `antigravity-cli/settings.json` of a temp gemini dir (auth symlinked, never copied) makes both native tools fail with `Matches user-configured deny rule.` and **no** permission request. ACP has no `--settings` flag; this staged home is the equivalent. This is the design the driver must use to keep the existing bridged-turn deny policy.
+- **Cancel stays in-process.** `session/cancel` resolves the prompt with `cancelled`; do not kill/recycle the child on cancel.
+- **Mode/config mapping.** Modes are `default`/`accept-edits`/`auto`/`plan`; model family and `thought_level` are separate `configOptions` (`session/set_config_option`, `type: "id"`). The session's `models.availableModels` holds the effort-qualified ids; the catalog still comes from `agy models`.
 
 ### Probe steps (for reference)
 

@@ -24,10 +24,15 @@ a general secret scanner.
 ```bash
 npm run acp:probe -- discover   # initialize + session/new only; no model turn, no quota
 npm run acp:probe -- capture    # full sequence; a few small model turns are billable
+npm run acp:probe -- mcp        # HTTP bridge attach: session/new mcpServers + tools/list
+npm run acp:probe -- permissions # permission matrix: deny, write, accept-edits, --dangerously-skip-permissions
+npm run acp:probe -- deny-settings # private --gemini-dir settings deny rules over ACP
 ```
 
 `capture` runs in a fresh temporary workspace and writes only after every
-scenario finishes. After an agy upgrade, run both and review the diff.
+scenario finishes. After an agy upgrade, run both and review the diff. The
+`mcp`, `permissions`, and `deny-settings` modes print a summary (and spend a
+few small turns); they are exploratory and do not write fixtures.
 
 ## What the 1.6.1 capture established
 
@@ -67,7 +72,38 @@ scenario finishes. After an agy upgrade, run both and review the diff.
   `session/prompt` resolve with `stopReason: "cancelled"`; the process stays
   alive for the next session/turn.
 
-Still unverified by this capture: the exact `mcpServers` entry shape for an
-HTTP bridge and whether agy lists the bridge catalog on an ACP session (plan
-022 Step 0 item 9 / Step 2), plus permission behavior under
-`--dangerously-skip-permissions` and deny rules.
+## Bridge attach (probe mode `mcp`)
+
+- `session/new` accepts the ACP HTTP shape:
+  `[{ name: "pi-agy-tools", type: "http", url: "http://127.0.0.1:<port>/mcp",
+  headers: [{ name: "x-pi-agy-token", value: "<token>" }] }]`.
+- agy immediately fetched the bridge catalog: `toolsListed` went to 1 and
+  stayed there (`toolCount` was 5 built-ins). No `--add-dir` and no
+  `.agents/mcp_config.json` are needed on ACP; `mcpServers` carries the bridge.
+
+## Permission matrix (probe mode `permissions`)
+
+- **Default mode**: a native `run_command` emits `session/request_permission`
+  (`allow`/`allow_once`, `deny`/`reject_once`). Answering `deny` ends the turn
+  with `stopReason: end_turn`, no answer text, and the tool call updates to
+  `status: failed` — the failure is visible in `tool_call_update`, not in the
+  reply.
+- **Default mode does not gate writes**: `write_file` ran with no permission
+  request and `status: completed`. Rejecting permission requests cannot enforce
+  a no-native-write policy.
+- **accept-edits mode**: `write_file` is auto-approved and `run_command` still
+  asks for permission.
+- **`--dangerously-skip-permissions`**: no permission requests at all; the
+  command ran.
+
+## Deny rules over ACP (probe mode `deny-settings`)
+
+`agy acp --gemini-dir <private>` with a staged `antigravity-cli/settings.json`
+containing `permissions.deny: ["command(*)", "write_file(*)"]` (the user's own
+`permissions` block merged first, auth files symlinked rather than copied)
+blocks both native tools without any permission request: the tool call updates
+to `status: failed` with `rawOutput` `permission check failed for … Matches
+user-configured deny rule.` and the model reports the refusal in its text.
+
+ACP has no `--settings` flag; this staged private `--gemini-dir` is the ACP
+equivalent of the stream-json session settings document.
