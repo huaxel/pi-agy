@@ -15,7 +15,7 @@ import { getSession } from "./lib/sessions.js";
 
 import { MODEL_ALIASES, MODEL_KEYS, MODE_KEYS, parseAgyCommandArgs } from "./lib/command-args.js";
 import { executeConfirmedRun, MODE_OPTIONS, optionKey, runSessionsPicker, type InteractiveRun } from "./command-run.js";
-import { showAgents, showBridge, showDoctor, showLean, showSetup, showUsage } from "./command-info.js";
+import { showAgents, showBridge, showDoctor, showEngine, showLean, showSetup, showUsage } from "./command-info.js";
 
 export { parseAgyCommandArgs, type AgyCommandArgs } from "./lib/command-args.js";
 
@@ -33,7 +33,7 @@ export function registerAgyCommand(pi: ExtensionAPI): void {
 
   pi.registerCommand("agy", {
     description:
-      "Run agy directly: /agy [mode] [model|model=id] [agent=name] [continue] [context=summary|recent] [timeout=10m] <prompt>; /agy setup checks the CLI and waits for sign-in; /agy lean toggles experimental provider lean mode; /agy agents lists custom agents.",
+      "Run agy directly: /agy [mode] [model|model=id] [agent=name] [continue] [context=summary|recent] [timeout=10m] <prompt>; /agy setup checks the CLI and waits for sign-in; /agy engine switches the provider transport (acp|stream-json); /agy lean toggles experimental provider lean mode; /agy agents lists custom agents.",
     getArgumentCompletions: (prefix: string) => {
       const exactPrefix = /(?:^|\s)model=(\S*)$/.exec(prefix);
       if (exactPrefix) {
@@ -43,6 +43,12 @@ export function registerAgyCommand(pi: ExtensionAPI): void {
         return (rosters.get(completionCwd ?? "")?.ids ?? [])
           .filter(id => id.startsWith(exactPrefix[1]))
           .map(id => ({ value: `${beforeId}${id}`, label: `${id} (last successful discovery)` }));
+      }
+      const engineOption = /^engine\s+(\S*)$/i.exec(prefix);
+      if (engineOption) {
+        return ["acp", "stream-json", "status"]
+          .filter(option => option.startsWith(engineOption[1].toLowerCase()))
+          .map(option => ({ value: `engine ${option}`, label: option }));
       }
       const leanOption = /^lean\s+(\S*)$/i.exec(prefix);
       if (leanOption) {
@@ -94,6 +100,7 @@ export function registerAgyCommand(pi: ExtensionAPI): void {
           "usage",
           "quota",
           "bridge",
+          "engine",
           "lean",
           "context=summary",
           "context=recent",
@@ -160,6 +167,12 @@ export function registerAgyCommand(pi: ExtensionAPI): void {
       const bridgeMatch = /^bridge(?:\s+(\S+))?$/.exec(command);
       if (bridgeMatch) {
         await showBridge(ctx, bridgeMatch[1]);
+        return;
+      }
+
+      const engineMatch = /^engine(?:\s+([^\n]+))?$/.exec(command);
+      if (engineMatch) {
+        await showEngine(ctx, engineMatch[1]);
         return;
       }
 

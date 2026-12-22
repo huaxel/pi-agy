@@ -88,6 +88,8 @@ export interface AgyConfig {
   providerBridge?: boolean;
   /** Experimental: load a Pi-tool-only agent for stream-json provider turns. */
   providerLean?: boolean;
+  /** Provider transport: `acp` (agy acp) or `stream-json` (default). */
+  providerEngine?: "acp" | "stream-json";
 }
 
 export function getDefaultConfigPath(): string {
@@ -167,6 +169,9 @@ export async function loadAgyConfigState(
     bridgePolicy = "invalid";
   }
   if (typeof record.providerLean === "boolean") config.providerLean = record.providerLean;
+  if (record.providerEngine === "acp" || record.providerEngine === "stream-json") {
+    config.providerEngine = record.providerEngine;
+  }
   return { config, status: "ok", bridgePolicy };
 }
 

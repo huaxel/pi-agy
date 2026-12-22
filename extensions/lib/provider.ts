@@ -71,6 +71,7 @@ import {
   type AgySessionRecord,
 } from "./sessions.js";
 import { AgyProviderDriver, PROVIDER_DRIVER_IDLE_MS, PROVIDER_TURN_TIMEOUT_MS } from "./provider-driver.js";
+import { AcpProviderDriver } from "./provider-acp.js";
 import { recentProviderQuota } from "./provider-quota.js";
 import { anchorForTurn, planProviderResume, transcriptAnchor, type ConversationSyncState, type ProviderResumeBinding } from "./provider-resume.js";
 export { transcriptContinuesConversation } from "./provider-resume.js";
@@ -238,6 +239,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
     driverOwner: symbol;
     failure?: Error;
     parks: Set<string>;
+    driver?: AgyProviderDriver | AcpProviderDriver;
     bridge?: McpBridgeHandle;
     /** User-visible degradation note for this turn, when the bridge was unusable. */
     warning?: string;
@@ -306,6 +308,11 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
           const waited = Date.now() - lockStart;
           const remaining = Math.max(5_000, request.timeoutMs - waited);
           const config = await loadProviderConfig(request.signal);
+          if (config.engine === "acp" && config.lean) {
+            throw new Error(
+              "Lean mode is only implemented for the stream-json provider engine. Run /agy lean off or /agy engine stream-json.",
+            );
+          }
           if (request.plannedBridgeEnabled !== undefined &&
               (request.plannedBridgeEnabled !== config.bridgeEnabled || (request.lean === true) !== config.lean)) {
             throw new Error("The agy provider profile changed while preparing the turn. Retry the turn.");
@@ -337,7 +344,10 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
           }
           owned.bridge = bridge;
           owned.warning = bridgeNote;
-          const lean = request.lean ? await bridge!.stageLeanHome() : undefined;
+          const lean = config.engine === "stream-json" && request.lean ? await bridge!.stageLeanHome() : undefined;
+          const selectedDriver: AgyProviderDriver | AcpProviderDriver =
+            config.engine === "acp" ? (workspace.acpDriver ??= new AcpProviderDriver()) : driver;
+          owned.driver = selectedDriver;
           // Workspace-scoped: this child may read its own workspace's staged
           // attachments, never another workspace's.
           const imageRoot = await ensureImageStagingRoot(request.dir).catch(() => undefined);
@@ -347,7 +357,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
             throw bridgeResetError();
           }
           const fingerprint = bridgeToolsFingerprint(request.bridgedTools);
-          driver.onParksOrphaned = (message) => {
+          selectedDriver.onParksOrphaned = (message) => {
             bridge?.failAllParks(message);
             // The latch also survives the gap before the stream publishes a
             // suspension: a resolved parked phase cannot resurrect an orphan.
@@ -358,7 +368,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
             bridge.setParkHandler((park) => {
               if (owned.failure) return false;
               owned.parks.add(park.callId);
-              const accepted = driver.notifyPark(park);
+              const accepted = selectedDriver.notifyPark(park);
               if (!accepted) owned.parks.delete(park.callId);
               return accepted;
             });
@@ -369,7 +379,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
             turnSignal = AbortSignal.any([request.signal, retirement.signal]);
             const retireTurn = () => {
               const error = new Error("The Pi tool bridge was reset during the provider turn. Retry the turn.");
-              driver.cancelSuspended(error.message, owned.driverOwner);
+              selectedDriver.cancelSuspended(error.message, owned.driverOwner);
               // Also prevent a submitted turn that has not entered the driver yet.
               retirement.abort();
               release(owned, error);
@@ -380,7 +390,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
               delete owned.detachBridgeRetirement;
             };
           }
-          const end = await driver.turn({
+          const end = await selectedDriver.turn({
             dir: request.dir, fullModel: request.fullModel, effort: request.effort,
             skipPermissions: request.skipPermissions, bridgeDir: lean ? undefined : bridge?.configDir,
             bridgeInstance: bridgeState?.kind === "ready" ? bridgeState.instance : undefined,
@@ -422,7 +432,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
         for (const delivery of deliveries) {
           bridge.completePark(delivery.callId, { text: delivery.text, isError: delivery.isError });
         }
-        const end = await driver.continueTurn({
+        const end = await owned.driver!.continueTurn({
           signal: resumeSignal, timeoutMs: resumeTimeoutMs,
           onText: callbacks?.onText, onThinking: callbacks?.onThinking,
           onActivity: callbacks?.onActivity,
@@ -436,7 +446,7 @@ export function getProviderRunner(dir: string, sessionId?: string): ProviderTurn
     cancel: (ownership) => {
       const owned = operation;
       if (!owned || (ownership && ownership !== owned)) return;
-      driver.cancelSuspended("agy provider turn was cancelled", owned.driverOwner);
+      owned.driver?.cancelSuspended("agy provider turn was cancelled", owned.driverOwner);
       owned.bridge?.failAllParks("agy provider turn was cancelled");
       release(owned, new Error("agy provider turn was cancelled"));
     },
@@ -514,6 +524,7 @@ interface ProviderWorkspace {
   dir: string;
   sessionId?: string;
   driver?: AgyProviderDriver;
+  acpDriver?: AcpProviderDriver;
   runner?: ProviderTurnRunner;
   bridge?: ProviderBridgeStartup;
   idleTimer?: NodeJS.Timeout;
@@ -540,7 +551,7 @@ function ensureProviderWorkspace(dir: string, sessionId?: string): ProviderWorks
 
 /** Keep status-only and retired workspaces out of the registry. */
 function pruneProviderWorkspace(key: string, workspace: ProviderWorkspace): void {
-  if (!workspace.driver && !workspace.runner && !workspace.bridge && !workspace.diagnostics && !workspace.suspended) {
+  if (!workspace.driver && !workspace.acpDriver && !workspace.runner && !workspace.bridge && !workspace.diagnostics && !workspace.suspended) {
     providerWorkspaces.delete(key);
   }
 }
@@ -556,7 +567,11 @@ async function loadProviderConfig(signal?: AbortSignal) {
     const reason = status === "unreadable" ? "could not read agy-config.json" : "providerBridge must be boolean";
     throw new Error(`agy provider: ${reason}. Fix the config before starting a turn; see /agy doctor.`);
   }
-  return { lean: config.providerLean === true, bridgeEnabled: bridgePolicy === "enabled" };
+  return {
+    lean: config.providerLean === true,
+    bridgeEnabled: bridgePolicy === "enabled",
+    engine: config.providerEngine ?? "stream-json",
+  };
 }
 
 async function startProviderBridge({ dir, sessionId }: ProviderWorkspace): Promise<ProviderBridgeState> {
@@ -765,7 +780,7 @@ function describeProviderSession(workspace: ProviderWorkspace): ProviderSessionS
     modelId: pending.modelId,
   })) ?? [];
   try {
-    const snapshot = workspace.driver?.snapshot();
+    const snapshot = (workspace.driver ?? workspace.acpDriver)?.snapshot();
     const bridgeState = workspace.bridge?.state;
     const description = bridgeState?.kind === "ready" ? bridgeState.handle.describe() : undefined;
     return {
@@ -818,12 +833,14 @@ async function closeProviderWorkspace(key: string, workspace: ProviderWorkspace)
   if (providerWorkspaces.get(key) !== workspace) return;
   providerWorkspaces.delete(key);
   clearTimeout(workspace.idleTimer);
-  const { bridge, driver, suspended } = workspace;
+  const { bridge, driver, acpDriver, suspended } = workspace;
   delete workspace.bridge;
+  delete workspace.driver;
+  delete workspace.acpDriver;
   // A second retirement can overtake a replacement that never got to start.
   const previous = closingProviderWorkspaces.get(key)?.promise;
   const closing = (async () => {
-    await driver?.close();
+    await Promise.all([driver?.close(), acpDriver?.close()]);
     if (suspended) await runImageCleanups(suspended.imageCleanups);
     const state = await bridge?.ready;
     if (state?.kind === "ready") await state.handle.stop();

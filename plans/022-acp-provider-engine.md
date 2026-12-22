@@ -70,11 +70,13 @@ Write `tests/acp-probe.ts` (or reuse `tests/agy-corpus.ts` capture style) that s
 
 Record the captures under `tests/fixtures/agy-acp-corpus/` with the CLI version in the README there, mirroring `tests/fixtures/agy-corpus/`.
 
-## Step 1 — Decide transport dependency
+## Step 1 — Decide transport dependency — DONE
 
-Default: port/adapt `pi-vibe-acp`'s raw-NDJSON `acp-client.ts` behind our own small client interface, consistent with `relay-auth.ts` (no new dependency, keeps the tarball small, and it is already built on `pi-agent-runtime`). Extend it with whatever Step 0 exposes: model/effort selection, permission mode, usage, cancellation, and MCP server attach. Adopt `@agentclientprotocol/sdk` only if the probe shows schema churn large enough that hand-written types are worse, and if unpacked size stays well under the current package size (rivals ship 0.9–1.6 MB; we ship ~0.6 MB). Either way, keep the driver tests on recorded frames.
+**Decision (user-directed):** the ACP client lives in the shared runtime, not in pi-agy. `pi-agent-runtime` 0.4.0 publishes the `@juanbenjumea/pi-agent-runtime/acp` subpath (`AcpClient`, protocol types, permission/deferred-client-tool handling, timeouts, abort-with-cancel), built on the runtime's own `startAgentProcess`/`readFrames`. It was published to npm `next` on 2026-12-22 (integrity verified) and pi-agy pins `0.4.0`. `pi-vibe-acp` can adopt the same subpath in its own follow-up; its local copy is untouched by this plan. No `@agentclientprotocol/sdk` dependency was added.
 
-## Step 2 — Implement `AcpProviderDriver`
+## Step 2 — Implement `AcpProviderDriver` — LIVE (opt-in)
+
+`extensions/lib/provider-acp.ts` implements the driver on the runtime's `AcpClient` (`session/new`/`session/load` sent with `mcpServers`, `session/set_config_option` model + thought level, exact usage → `NormalizedProviderUsage` + cumulative snapshot, `session/cancel` abort path, parked Pi tool calls through the existing bridge, staged deny `--gemini-dir`, native-denial capture). `tests/acp-driver.test.ts` covers it with a fake `agy acp`; live checks against agy 1.6.1 passed for text/resume with exact usage and for a real bridged-tool park + resume (`probe_tool`, bridge `toolsListed: 1`, no native denials). `providerEngine` config + `/agy engine acp|stream-json|status` (default `stream-json`) are wired. Lean mode is rejected on ACP with a clear message. Remaining before flipping the default: live cancel/timeout check, image prompt check, and a recorded corpus replay in `tests/corpus.test.ts`.
 
 New module implementing the same methods `provider.ts` calls on `AgyProviderDriver`: `turn`, `continueTurn`, `cancel`, snapshot/stats/recycle reasons, idle reap, `close`. Reuse the existing pieces rather than fork them:
 

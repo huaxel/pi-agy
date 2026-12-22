@@ -89,6 +89,13 @@ Pick any `antigravity/*` model directly in Pi:
 - **Per-session continuity** — warm `agy` process per Pi session and directory, with image attachments and transcript-anchored resume across restarts.
 - **Pi tool bridge (on by default)** — exposes Pi's active tools over a local token-authenticated MCP bridge and denies `agy`'s own shell and write tools so mutations go through Pi's approvals and diffs. Reads and global `agy` MCP servers are not sandboxed. Opt out with `/agy bridge off`.
 
+### Provider engine (`/agy engine`)
+
+Two transports drive `agy` for provider turns; switch with `/agy engine acp` or `/agy engine stream-json` (the next turn uses it, and conversations are engine-scoped):
+
+- **stream-json** (default) — the persistent `agy --input-format stream-json` child, including experimental `/agy lean` mode.
+- **acp** — `agy acp` over the Agent Client Protocol through the shared `@juanbenjumea/pi-agent-runtime/acp` client: exact per-turn usage, `session/load` resume, in-process `session/cancel`, and the Pi tool bridge attached through `session/new` `mcpServers`. Native shell and write tools stay denied through a staged private `--gemini-dir` settings document that shares `agy`'s own auth by symlink and never copies credentials. Lean mode requires stream-json.
+
 ### Delegation (`/agy` and `agy_execute`)
 
 Hand off self-contained tasks in `plan`, `accept-edits`, or `sandbox` mode:
@@ -98,6 +105,7 @@ Hand off self-contained tasks in `plan`, `accept-edits`, or `sandbox` mode:
 /agy continue fix the remaining issues
 /agy sessions | agents | usage | quota | doctor
 /agy bridge on|off|status
+/agy engine acp|stream-json|status
 /agy lean on|off|status
 ```
 
@@ -118,7 +126,8 @@ Optional: `$PI_CODING_AGENT_DIR/agy-config.json` (default `~/.pi/agent/agy-confi
 - `defaultModel` / `defaultModelCommand` / `quotaBalancing` — delegated model default (resolved in that order).
 - `skipPermissions` — default `true` for `accept-edits`; `false` denies `agy`'s native shell and write tools.
 - `providerBridge` — default `true`; `false` runs `agy` plain on provider turns.
-- `providerLean` — experimental, default `false`; minimal `agy` agent using only the Pi bridge (`/agy lean on|off`).
+- `providerEngine` — `"stream-json"` (default) or `"acp"`; provider transport (`/agy engine`).
+- `providerLean` — experimental, default `false`; minimal `agy` agent using only the Pi bridge (`/agy lean on|off`; stream-json only).
 
 ## Development
 

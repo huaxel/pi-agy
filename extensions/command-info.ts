@@ -172,6 +172,46 @@ export async function showLean(ctx: ExtensionCommandContext, arg = "status"): Pr
   }
 }
 
+export async function showEngine(ctx: ExtensionCommandContext, arg = "status"): Promise<void> {
+  const sub = arg.toLowerCase();
+  if (sub !== "status" && sub !== "acp" && sub !== "stream-json") {
+    ctx.ui.notify("agy: engine takes acp, stream-json, or no argument (status)", "error");
+    return;
+  }
+  try {
+    await ctx.waitForIdle();
+    const { config, status } = await loadAgyConfigState();
+    if (status === "unreadable") {
+      ctx.ui.notify("Cannot read agy-config.json. Fix it before changing the provider engine; see /agy doctor.", "error");
+      return;
+    }
+    const current = config.providerEngine === "acp" ? "acp" : "stream-json";
+    if (sub === "status") {
+      ctx.ui.notify(
+        `Provider engine: ${current}${current === "stream-json" && config.providerLean === true ? " (lean on)" : ""}. Use /agy engine acp or /agy engine stream-json to switch; the next provider turn uses the new engine and conversations are engine-scoped.`,
+        "info",
+      );
+      return;
+    }
+    if (config.providerLean === true && sub === "acp") {
+      ctx.ui.notify("Lean mode is only implemented for the stream-json engine. Run /agy lean off first.", "error");
+      return;
+    }
+    if (current === sub) {
+      ctx.ui.notify(`Provider engine is already ${sub}.`, "info");
+      return;
+    }
+    await saveAgyConfig({ providerEngine: sub });
+    ctx.ui.notify(
+      `Provider engine: ${sub}. The next provider turn uses the new engine; conversations are engine-scoped, so switching starts a fresh agy conversation from Pi's visible transcript.`,
+      "info",
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    ctx.ui.notify(`agy engine failed: ${message}`, "error");
+  }
+}
+
 /**
  * The command's own wait bound. Shorter than the library default because a
  * command blocks the TUI and has no cancellation while the agent is idle;

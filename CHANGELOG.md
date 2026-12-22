@@ -5,6 +5,10 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
+## 0.11.0
+
+- Add an opt-in ACP provider engine (`/agy engine acp`, `providerEngine: "acp"`; default stays `stream-json`): drives `agy acp` through the shared `@juanbenjumea/pi-agent-runtime` 0.4.0 ACP client with exact per-turn usage, `session/load` resume, in-process `session/cancel`, bridge tools attached via `session/new` `mcpServers`, and native shell/write denial through a staged private `--gemini-dir` settings document. Lean mode remains stream-json only.
+
 ## 0.10.9
 
 - README shows the `/model` picker with the live Antigravity model catalog.

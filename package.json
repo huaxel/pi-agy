@@ -1,6 +1,6 @@
 {
   "name": "@juanbenjumea/pi-agy",
-  "version": "0.10.9",
+  "version": "0.11.0",
   "description": "Gemini (Neon, Helium, Carbon, Hydrogen) and Claude models in Pi via Google Antigravity's official agy CLI. /model picker, Pi tools, background delegation, quota checks. No API key.",
   "type": "module",
   "license": "MIT",
@@ -52,7 +52,8 @@
     "test:bridge-contract:all": "npm run test:bridge-contract && npm run test:bridge-contract -- --lean && npm run test:bridge-contract -- --lean-missing-auth",
     "test:portable": "node --import ./tests/resolve-hook.mjs --test tests/config-file.test.ts tests/provider-mcp-config.test.ts tests/provider-resume.test.ts tests/provider-quota.test.ts tests/model-schema.test.ts tests/stream.test.ts tests/corpus.test.ts tests/structured-output.test.ts tests/permissions.test.ts",
     "gate:portable": "npm run typecheck && npm run test:portable && npm run test:pack-consumer && npm run test:bridge-contract:all",
-    "gate": "npm run typecheck && npm test && npm run test:pack-consumer && npm run test:bridge-contract:all"
+    "gate": "npm run typecheck && npm test && npm run test:pack-consumer && npm run test:bridge-contract:all",
+    "test:acp": "node --import ./tests/resolve-hook.mjs tests/live-acp.ts"
   },
   "files": [
     "LICENSE",
@@ -93,6 +94,6 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@juanbenjumea/pi-agent-runtime": "0.2.0"
+    "@juanbenjumea/pi-agent-runtime": "0.4.0"
   }
 }
