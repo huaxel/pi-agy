@@ -59,6 +59,14 @@ Based on the other `agy` bridges' published READMEs (Dec 2026):
 | **Quota-aware default routing** | `quotaBalancing` picks the default model from recent usage balance; `defaultModelCommand` lets a script choose | fixed default alias |
 | **Prompt-cache discipline** | Stable per-workspace bridge and image paths, canonical tool ordering, a warm child sized to the cache window, and cache-hit rate in `/agy` | session reuse; cache behavior not reported |
 
+## Related packages
+
+Same workspace, same subprocess runtime:
+
+- [`@juanbenjumea/pi-agent-runtime`](https://github.com/huaxel/pi-agent-runtime) — the process lifecycle and framing layer under pi-agy, pi-vibe-acp, and pi-claude-code.
+- [`@juanbenjumea/pi-vibe-acp`](https://github.com/huaxel/pi-vibe-acp) — Mistral Vibe models in Pi over ACP.
+- [`pi-claude-code`](https://github.com/huaxel/pi-claude-code) — Claude Pro/Max subscriptions through Claude Code in Pi.
+
 ## Account safety
 
 This package never holds a Google token and never calls Google's APIs:
@@ -112,7 +120,7 @@ Optional: `$PI_CODING_AGENT_DIR/agy-config.json` (default `~/.pi/agent/agy-confi
 
 ## Development
 
-Uses `@juanbenjumea/pi-agent-runtime` (Pi supplies peer packages).
+Uses [`@juanbenjumea/pi-agent-runtime`](https://github.com/huaxel/pi-agent-runtime) (Pi supplies peer packages).
 
 ```bash
 npm run gate           # typecheck + full test suite + tarball check + bridge contracts

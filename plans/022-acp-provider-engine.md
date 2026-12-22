@@ -32,6 +32,7 @@ Five of six listed agy providers present "official `agy acp`" as their headline 
 - `/agy` subcommands are dispatched in `extensions/commands.ts:89–97` (`sessions`, `doctor`, `setup`, `usage`/`quota`, `bridge`, `lean`).
 - `relay-auth.ts` already demonstrates the initialize handshake: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` and reads `authMethods` from the result (`:265`). It does not open sessions or send prompts.
 - Local CLI: `agy acp --help` lists `--add-dir`, `--agent`, `--dangerously-skip-permissions`, and app-data/log flags, so flags already used by the stream-json profile exist on the ACP entrypoint.
+- Prior art in the sibling workspace: `../pi-vibe-acp/extensions/lib/acp-client.ts` already implements an ACP JSON-RPC client over `@juanbenjumea/pi-agent-runtime` (`startAgentProcess` + `readFrames`) and covers `session/prompt`, `session/load`, and `agent_message_chunk`; `../pi-agy` itself pins runtime `0.2.0`. Reuse that client's shape (or extract the shared parts) instead of writing a new transport from scratch. Note the sibling's runtime is `0.3.0`, while pi-agy pins `0.2.0` — bump deliberately.
 
 ## Scope
 
@@ -59,7 +60,7 @@ Record the captures under `tests/fixtures/agy-acp-corpus/` with the CLI version 
 
 ## Step 1 — Decide transport dependency
 
-Default: implement raw NDJSON JSON-RPC in `extensions/lib/acp/jsonrpc.ts`, consistent with `relay-auth.ts` (no new dependency, keeps the tarball small). Adopt `@agentclientprotocol/sdk` only if the probe shows schema churn large enough that hand-written types are worse, and if unpacked size stays well under the current package size (rivals ship 0.9–1.6 MB; we ship ~0.6 MB). Either way, wrap it behind our own small client interface so the driver tests use recorded frames.
+Default: port/adapt `pi-vibe-acp`'s raw-NDJSON `acp-client.ts` behind our own small client interface, consistent with `relay-auth.ts` (no new dependency, keeps the tarball small, and it is already built on `pi-agent-runtime`). Extend it with whatever Step 0 exposes: model/effort selection, permission mode, usage, cancellation, and MCP server attach. Adopt `@agentclientprotocol/sdk` only if the probe shows schema churn large enough that hand-written types are worse, and if unpacked size stays well under the current package size (rivals ship 0.9–1.6 MB; we ship ~0.6 MB). Either way, keep the driver tests on recorded frames.
 
 ## Step 2 — Implement `AcpProviderDriver`
 
