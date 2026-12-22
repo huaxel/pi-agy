@@ -1,0 +1,520 @@
+{
+  "agyVersion": "1.6.1",
+  "capturedAt": "2026-12-22T00:35:36.477Z",
+  "capturedOn": "darwin-arm64",
+  "notes": "Real `agy acp` JSON-RPC frames, redacted (workspace path, session ids, account-looking fields). `direction` is relative to the probe client: `to-agent` is what the client sent, `from-agent` is what agy wrote. Request ids are probe-local. Re-run with `npm run acp:probe -- capture` after an agy upgrade and review every expectation.",
+  "scenarios": [
+    {
+      "id": "handshake",
+      "note": "initialize, session/new, and (when advertised) a model config option. No model turn.",
+      "file": "handshake.jsonl",
+      "summary": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "Antigravity ACP Server",
+          "version": "1.6.1"
+        },
+        "agentCapabilities": {
+          "loadSession": true,
+          "load_session": true,
+          "promptCapabilities": {
+            "image": true,
+            "audio": true,
+            "embeddedContext": true
+          },
+          "sessionCapabilities": {
+            "resume": {},
+            "close": {},
+            "load": {},
+            "list": {},
+            "additionalDirectories": {},
+            "fork": {}
+          },
+          "session_capabilities": {
+            "resume": {},
+            "close": {},
+            "load": {},
+            "list": {},
+            "additionalDirectories": {},
+            "fork": {}
+          },
+          "mcpCapabilities": {
+            "http": true
+          },
+          "mcp_capabilities": {
+            "http": true
+          },
+          "auth": {
+            "logout": {}
+          },
+          "_meta": {
+            "antigravity": {
+              "tier": "[redacted]",
+              "systemPrompt": {
+                "append": true
+              },
+              "autoReview": true,
+              "turnUsage": true
+            }
+          }
+        },
+        "authMethods": [
+          {
+            "id": "oauth-personal",
+            "name": "Continue with Google",
+            "description": "Log in with your Google account"
+          },
+          {
+            "id": "gemini-api-key",
+            "name": "Gemini API key",
+            "description": "Use an API key with Gemini Developer API"
+          },
+          {
+            "id": "agent-platform",
+            "name": "Gemini Enterprise Agent Platform",
+            "description": "Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"
+          }
+        ],
+        "sessionNewKeys": [
+          "sessionId",
+          "models",
+          "modes",
+          "configOptions",
+          "_meta"
+        ],
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "auto",
+              "name": "Auto",
+              "description": "Approve edits and safe commands; ask before irreversible actions."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              "gemini-4-neon",
+              "gemini-4-carbon",
+              "gemini-helium",
+              "gemini-4-hydrogen",
+              "gemini-pro-orchestrator-neon",
+              "gemini-pro-orchestrator",
+              "claude-opus-5-5",
+              "claude-sonnet-5-5"
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "currentValue": "high",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "currentValue": "default",
+            "options": [
+              "default",
+              "accept-edits",
+              "auto",
+              "plan"
+            ]
+          }
+        ],
+        "modelChoice": [
+          {
+            "configId": "model",
+            "value": "gemini-4-neon"
+          },
+          {
+            "configId": "thought_level",
+            "value": "low"
+          }
+        ],
+        "configResults": [
+          {
+            "configOptions": [
+              {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "gemini-4-neon",
+                "options": [
+                  {
+                    "value": "gemini-4-neon",
+                    "name": "Gemini Neon"
+                  },
+                  {
+                    "value": "gemini-4-carbon",
+                    "name": "Gemini Carbon"
+                  },
+                  {
+                    "value": "gemini-helium",
+                    "name": "Gemini Helium"
+                  },
+                  {
+                    "value": "gemini-4-hydrogen",
+                    "name": "Gemini Hydrogen"
+                  },
+                  {
+                    "value": "gemini-pro-orchestrator-neon",
+                    "name": "Orchestrator (Neon)"
+                  },
+                  {
+                    "value": "gemini-pro-orchestrator",
+                    "name": "Orchestrator (Carbon)"
+                  },
+                  {
+                    "value": "claude-opus-5-5",
+                    "name": "Claude Opus 5.5"
+                  },
+                  {
+                    "value": "claude-sonnet-5-5",
+                    "name": "Claude Sonnet 5.5"
+                  }
+                ]
+              },
+              {
+                "id": "thought_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "high",
+                "options": [
+                  {
+                    "value": "low",
+                    "name": "Low"
+                  },
+                  {
+                    "value": "medium",
+                    "name": "Medium"
+                  },
+                  {
+                    "value": "high",
+                    "name": "High"
+                  },
+                  {
+                    "value": "xhigh",
+                    "name": "Extra"
+                  }
+                ]
+              },
+              {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "default",
+                "options": [
+                  {
+                    "value": "default",
+                    "name": "Default",
+                    "description": "Ask before edits and commands, per your permission settings."
+                  },
+                  {
+                    "value": "accept-edits",
+                    "name": "Accept edits",
+                    "description": "Approve file edits in the workspace without asking."
+                  },
+                  {
+                    "value": "auto",
+                    "name": "Auto",
+                    "description": "Approve edits and safe commands; ask before irreversible actions."
+                  },
+                  {
+                    "value": "plan",
+                    "name": "Plan",
+                    "description": "Plan carefully before executing a task."
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "configOptions": [
+              {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "gemini-4-neon",
+                "options": [
+                  {
+                    "value": "gemini-4-neon",
+                    "name": "Gemini Neon"
+                  },
+                  {
+                    "value": "gemini-4-carbon",
+                    "name": "Gemini Carbon"
+                  },
+                  {
+                    "value": "gemini-helium",
+                    "name": "Gemini Helium"
+                  },
+                  {
+                    "value": "gemini-4-hydrogen",
+                    "name": "Gemini Hydrogen"
+                  },
+                  {
+                    "value": "gemini-pro-orchestrator-neon",
+                    "name": "Orchestrator (Neon)"
+                  },
+                  {
+                    "value": "gemini-pro-orchestrator",
+                    "name": "Orchestrator (Carbon)"
+                  },
+                  {
+                    "value": "claude-opus-5-5",
+                    "name": "Claude Opus 5.5"
+                  },
+                  {
+                    "value": "claude-sonnet-5-5",
+                    "name": "Claude Sonnet 5.5"
+                  }
+                ]
+              },
+              {
+                "id": "thought_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": "low",
+                "options": [
+                  {
+                    "value": "low",
+                    "name": "Low"
+                  },
+                  {
+                    "value": "medium",
+                    "name": "Medium"
+                  },
+                  {
+                    "value": "high",
+                    "name": "High"
+                  },
+                  {
+                    "value": "xhigh",
+                    "name": "Extra"
+                  }
+                ]
+              },
+              {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "default",
+                "options": [
+                  {
+                    "value": "default",
+                    "name": "Default",
+                    "description": "Ask before edits and commands, per your permission settings."
+                  },
+                  {
+                    "value": "accept-edits",
+                    "name": "Accept edits",
+                    "description": "Approve file edits in the workspace without asking."
+                  },
+                  {
+                    "value": "auto",
+                    "name": "Auto",
+                    "description": "Approve edits and safe commands; ask before irreversible actions."
+                  },
+                  {
+                    "value": "plan",
+                    "name": "Plan",
+                    "description": "Plan carefully before executing a task."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "prompt-basic",
+      "note": "One text prompt: session/update stream, stopReason, and usage if present.",
+      "file": "prompt-basic.jsonl",
+      "summary": {
+        "stopReason": "end_turn",
+        "resultKeys": [
+          "stopReason",
+          "usage"
+        ],
+        "updateKinds": {
+          "config_option_update": 1,
+          "available_commands_update": 3,
+          "usage_update": 2,
+          "session_info_update": 1,
+          "agent_message_chunk": 1
+        },
+        "text": "ACP-PROBE-OK"
+      }
+    },
+    {
+      "id": "prompt-resume",
+      "note": "session/load with the prior sessionId, then a follow-up asking for the previous reply.",
+      "file": "prompt-resume.jsonl",
+      "summary": {
+        "loadResult": {
+          "keys": [
+            "sessionId",
+            "models",
+            "modes",
+            "configOptions",
+            "_meta"
+          ],
+          "sessionId": "ACP-SESSION-1",
+          "modelCount": 23,
+          "currentModeId": "default",
+          "configOptions": [
+            {
+              "id": "model",
+              "name": "Model",
+              "category": "model",
+              "currentValue": "gemini-4-neon",
+              "options": [
+                "gemini-4-neon",
+                "gemini-4-carbon",
+                "gemini-helium",
+                "gemini-4-hydrogen",
+                "gemini-pro-orchestrator-neon",
+                "gemini-pro-orchestrator",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5"
+              ]
+            },
+            {
+              "id": "thought_level",
+              "name": "Thinking Level",
+              "category": "thought_level",
+              "currentValue": "low",
+              "options": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            },
+            {
+              "id": "mode",
+              "name": "Mode",
+              "category": "mode",
+              "currentValue": "default",
+              "options": [
+                "default",
+                "accept-edits",
+                "auto",
+                "plan"
+              ]
+            }
+          ]
+        },
+        "stopReason": "end_turn",
+        "updateKinds": {
+          "user_message_chunk": 1,
+          "agent_message_chunk": 2,
+          "available_commands_update": 1,
+          "session_info_update": 1,
+          "usage_update": 2
+        },
+        "text": "Reply with exactly ACP-PROBE-OK and nothing else.ACP-PROBE-OKACP-PROBE-OK"
+      }
+    },
+    {
+      "id": "permission",
+      "note": "A native shell call: session/request_permission shape and the option the probe selected (allow).",
+      "file": "permission.jsonl",
+      "summary": {
+        "permissionRequests": [
+          {
+            "sessionId": "ACP-SESSION-1",
+            "toolCall": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_12622835369470660657",
+              "name": "run_command",
+              "args": {
+                "CommandLine": "printf ACP-PROBE-TOOL-OK",
+                "WaitMsBeforeAsync": 5000,
+                "toolSummary": "Run printf command"
+              },
+              "status": "pending",
+              "kind": "execute",
+              "title": "printf ACP-PROBE-TOOL-OK",
+              "rawInput": {
+                "CommandLine": "printf ACP-PROBE-TOOL-OK",
+                "WaitMsBeforeAsync": 5000,
+                "toolSummary": "Run printf command"
+              }
+            },
+            "options": [
+              {
+                "optionId": "allow",
+                "name": "Allow",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "deny",
+                "name": "Deny",
+                "kind": "reject_once"
+              }
+            ]
+          }
+        ],
+        "stopReason": "end_turn",
+        "updateKinds": {
+          "usage_update": 2,
+          "tool_call": 1,
+          "tool_call_update": 3,
+          "agent_message_chunk": 2
+        },
+        "text": "ACP-PROBE-TOOL-OK"
+      }
+    },
+    {
+      "id": "cancel",
+      "note": "session/cancel sent after the first tool_call update (or after 4s); stopReason expected cancelled.",
+      "file": "cancel.jsonl",
+      "summary": {
+        "cancelSent": true,
+        "seeWorkspace": "notes.md",
+        "stopReason": "cancelled",
+        "updateKinds": {
+          "usage_update": 1,
+          "tool_call": 1,
+          "tool_call_update": 1
+        }
+      }
+    }
+  ]
+}

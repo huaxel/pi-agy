@@ -40,7 +40,13 @@ Five of six listed agy providers present "official `agy acp`" as their headline 
 **May run:** `agy acp` probes against the signed-in local CLI, all `npm run` gates, and focused test scripts.
 **Out of scope:** delegation path (stays `stream-json`), OAuth client changes, storing Google tokens, changing bridge HTTP semantics, publishing.
 
-## Step 0 — Probe and capture the ACP surface (blocking)
+## Step 0 — Probe and capture the ACP surface (blocking) — DONE 2026-12-22
+
+**Outcome (agy 1.6.1):** `tests/acp-probe.ts` + `tests/fixtures/agy-acp-corpus/` now cover items 1–8: initialize capabilities (`mcpCapabilities.http: true`, `sessionCapabilities` resume/close/load/list/additionalDirectories/fork, prompt image/audio/embeddedContext), `session/new` models/modes/configOptions, `session/set_config_option` for model + `thought_level`, exact token usage in both prompt result and `usage_update._meta.antigravity.turnUsage` (plus context `used`/`size`), `session/load` resume with history intact, `session/request_permission` shape (`run_command`, options `allow`/`allow_once` + `deny`/`reject_once`), and `session/cancel` resolving with `stopReason: "cancelled"` while the process stays alive.
+
+**Still open before Step 2:** item 9 (HTTP MCP bridge attach shape and catalog listing) and permission behavior under `--dangerously-skip-permissions` / deny rules. Treat both as the first checks when wiring the driver; `mcpCapabilities.http: true` says HTTP is supported but not the entry schema.
+
+### Probe steps (for reference)
 
 Write `tests/acp-probe.ts` (or reuse `tests/agy-corpus.ts` capture style) that spawns `agy acp` with the same stable per-workspace `--add-dir` paths as the provider (`$TMPDIR/pi-agy-images/<sha16>`, bridge config dir) and records raw frames for:
 
