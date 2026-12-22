@@ -5,6 +5,10 @@ reasoning belong in the commit body. Group by release only; themed subsections a
 for releases big enough to need them.
 -->
 
+## 0.10.9
+
+- README shows the `/model` picker with the live Antigravity model catalog.
+
 ## 0.10.8
 
 - Package listing and README now name the supported Gemini and Claude models (Neon, Helium, Carbon, Hydrogen, Opus, Sonnet), call out schema-validated delegation, write-run guardrails, quota-aware default routing and prompt-cache behavior, and link the sibling packages. No runtime behavior changed.

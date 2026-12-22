@@ -11,6 +11,8 @@ pi install npm:@juanbenjumea/pi-agy
 
 Requires Pi on Node.js >= 22.19.0 and an installed, signed-in `agy` CLI.
 
+![pi-agy models in Pi's /model picker](https://raw.githubusercontent.com/huaxel/pi-agy/main/assets/model-picker.png)
+
 ## Quick start
 
 1. Install the package:

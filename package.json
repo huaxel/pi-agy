@@ -1,6 +1,6 @@
 {
   "name": "@juanbenjumea/pi-agy",
-  "version": "0.10.8",
+  "version": "0.10.9",
   "description": "Gemini (Neon, Helium, Carbon, Hydrogen) and Claude models in Pi via Google Antigravity's official agy CLI. /model picker, Pi tools, background delegation, quota checks. No API key.",
   "type": "module",
   "license": "MIT",
