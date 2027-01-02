@@ -7,6 +7,7 @@ for releases big enough to need them.
 
 ## 0.12.3
 
+- Adopt `@juanbenjumea/pi-agent-runtime` 0.5.1 so escalated Pi tool bridge calls survive a client recycling its Streamable HTTP MCP session mid-turn.
 - README rewritten around the official-CLI guarantee, Pi tool bridge, two engines, delegation and safety checks, with compliance and privacy stated up front.
 
 ## 0.12.2

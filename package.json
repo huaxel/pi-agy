@@ -85,13 +85,13 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "minimatch": "11.0.10",
-    "ws": "8.23.1"
+    "minimatch": "11.0.33",
+    "ws": "8.23.4"
   },
   "engines": {
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@juanbenjumea/pi-agent-runtime": "0.5.0"
+    "@juanbenjumea/pi-agent-runtime": "0.5.1"
   }
 }
